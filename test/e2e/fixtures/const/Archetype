@@ -1,0 +1,5 @@
+:80 {
+	const root /srv/www
+	root * {root}
+	file_server
+}

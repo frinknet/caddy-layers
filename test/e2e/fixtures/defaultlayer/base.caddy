@@ -1,0 +1,9 @@
+:80 {
+	root * /srv/www
+	file_server
+}
+
+:8082 {
+	root * /srv/www
+	file_server
+}

@@ -1,0 +1,4 @@
+:8083 {
+	root * /srv/www
+	file_server
+}
