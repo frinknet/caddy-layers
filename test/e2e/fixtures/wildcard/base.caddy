@@ -1,4 +1,3 @@
-:8083 {
-	root * /srv/www
-	file_server
+* {
+	header X-Every yes
 }

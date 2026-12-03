@@ -20,7 +20,7 @@ func TestDefaultLayersSkipMissingFiles(t *testing.T) {
 	os.Setenv(DefaultFileEnv, missing)
 	defer os.Unsetenv(DefaultFileEnv)
 
-	layers := DefaultLayers([]byte("local"), map[string]any{"layer": []string{missing}})
+	layers := DefaultLayers([]byte("local"), []byte("{\n\tlayer "+missing+"\n}\n"))
 	if len(layers) != 3 {
 		t.Fatalf("expected 3 layers (local + missing + default), got %d", len(layers))
 	}

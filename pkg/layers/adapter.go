@@ -134,7 +134,7 @@ func SetLocalConfig(cfg []byte) { localConfig = cfg }
 
 // Adapt implements caddyconfig.Adapter.
 func (Adapter) Adapt(body []byte, options map[string]any) ([]byte, []caddyconfig.Warning, error) {
-	merged, err := Apply(body, DefaultLayers(localConfig, options)...)
+	merged, err := Apply(body, DefaultLayers(localConfig, body)...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -233,7 +233,7 @@ func Reload() error {
 	if err != nil {
 		return err
 	}
-	merged, err := Apply(body, DefaultLayers(localConfig, nil)...)
+	merged, err := Apply(body, DefaultLayers(localConfig, body)...)
 	if err != nil {
 		return err
 	}
@@ -252,17 +252,46 @@ func Reload() error {
 }
 
 // DefaultLayers returns the layers the adapter superimposes over local, in
-// order: local first (highest), then any `layer <path>` global options, then
-// the default file (lowest). local is the appliance's embedded config; it
-// carries the `layer ./Archetype` line that pulls in the on-disk site layer.
-func DefaultLayers(local []byte, options map[string]any) []Layer {
+// order: local first (highest), then any `layer <path>` global options declared
+// in body, then the default file (lowest). local is the appliance's embedded
+// config; it carries the `layer ./Archetype` line that pulls in the on-disk
+// site layer.
+//
+// The paths come from body rather than from the adapter's options parameter:
+// Caddy's options parameter carries command-line options, not the Caddyfile's
+// global options block, so the `layer` global option is read back out of the
+// config text itself.
+func DefaultLayers(local, body []byte) []Layer {
 	layers := []Layer{{Name: "local", Data: local}}
-	if paths, ok := options["layer"].([]string); ok {
-		for _, path := range paths {
-			layers = append(layers, Layer{Name: "layer " + strconv.Quote(path), Data: readFile(path)})
-		}
+	for _, path := range layerPaths(body) {
+		layers = append(layers, Layer{Name: "layer " + strconv.Quote(path), Data: readFile(path)})
 	}
 	return append(layers, Layer{Name: "default", Data: readDefaultFile()})
+}
+
+// layerPaths returns the `layer <path>` global options declared in body, in
+// source order. Only the leading global options block is scanned; a `layer`
+// line inside a site block is not a global option.
+func layerPaths(body []byte) []string {
+	tokens, err := caddyfile.Tokenize(body, "layer")
+	if err != nil || len(tokens) == 0 || tokens[0].Text != "{" {
+		return nil
+	}
+	end := matchBrace(tokens, 0)
+	if end < 0 {
+		return nil
+	}
+	var paths []string
+	for i := 1; i < end; i++ {
+		if tokens[i].Text != "layer" {
+			continue
+		}
+		if i+1 < end {
+			paths = append(paths, tokens[i+1].Text)
+			i++
+		}
+	}
+	return paths
 }
 
 // Apply superimposes each layer over local, in order, so that later layers take

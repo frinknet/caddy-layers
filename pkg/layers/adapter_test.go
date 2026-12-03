@@ -115,7 +115,7 @@ func TestDefaultLayersOrder(t *testing.T) {
 		}
 	}
 
-	layers := DefaultLayers([]byte("local"), map[string]any{"layer": []string{high, low}})
+	layers := DefaultLayers([]byte("local"), []byte("{\n\tlayer "+high+"\n\tlayer "+low+"\n}\n"))
 	if len(layers) != 4 {
 		t.Fatalf("expected 4 layers (local + 2 file + default), got %d", len(layers))
 	}

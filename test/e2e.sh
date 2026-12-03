@@ -100,6 +100,22 @@ run_fixture() {
     fi
   done
 
+  # check the extra sites a layer adds: every "host:container" in ports must
+  # serve the fixture's index bytes
+  if [ -e "$dir/ports" ]; then
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      hostport=${p%%:*}
+      got="$WORK/$name-port$hostport"
+      if curl -fsS "http://127.0.0.1:$hostport/" -o "$got" 2>/dev/null \
+        && cmp -s "$got" "$dir/expected/index.html"; then
+        echo "ok: $name / (extra site :$hostport)"
+      else
+        fail "$name: extra site on :$hostport did not serve the expected bytes"
+      fi
+    done < "$dir/ports"
+  fi
+
   # check expected response headers, one "Name: value" per line
   if [ -e "$dir/expected_headers" ]; then
     hdr="$WORK/$name-headers"

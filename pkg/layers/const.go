@@ -60,14 +60,14 @@ func expandRange(tokens []caddyfile.Token, inherited map[string]string) []caddyf
 	// nil) the file-scope consts (including those declared in a leading global
 	// options block, which apply to the whole config) are inherited by every
 	// top-level block; inside a block only the enclosing scope is inherited.
-	childConsts := inherited
-	if inherited == nil {
-		childConsts = effective
-		if len(tokens) > 0 && tokens[0].Text == "{" {
-			if end := matchBrace(tokens, 0); end >= 0 {
-				globalOwn, _ := collectConsts(tokens[1:end])
-				childConsts = resolve(effective, globalOwn)
-			}
+	// childConsts is what nested blocks inherit: the enclosing scope's consts.
+	// At file scope (inherited == nil) a leading global options block also
+	// contributes, so its consts apply to every top-level block.
+	childConsts := effective
+	if inherited == nil && len(tokens) > 0 && tokens[0].Text == "{" {
+		if end := matchBrace(tokens, 0); end >= 0 {
+			globalOwn, _ := collectConsts(tokens[1:end])
+			childConsts = resolve(effective, globalOwn)
 		}
 	}
 
