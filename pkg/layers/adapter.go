@@ -12,45 +12,9 @@ import (
 	"github.com/caddyserver/caddy/v2/caddyconfig"
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
-	caddycmd "github.com/caddyserver/caddy/v2/cmd"
 	"github.com/fsnotify/fsnotify"
 	"go.uber.org/zap"
 )
-
-// DefaultFile is the config file of the lowest layer. It is superimposed over
-// the local config and under the embedded one.
-const DefaultFile = "/etc/caddy/layers.caddy"
-
-// DefaultFileEnv overrides DefaultFile.
-const DefaultFileEnv = "LAYERS_CONFIG"
-
-// LocalFile is the on-disk layer the embedded local config pulls in through a
-// `layer ./layers.caddy` line. It is the only file read at runtime, and it is
-// the site's own content rather than trusted config, so a writable worktree only
-// lets a site break itself. It is also the reload source: the watcher re-parses
-// it and re-applies every layer.
-//
-// It is resolved under the worktree root serve was given ("." by default), so
-// `serve /srv/www` reads /srv/www/layers.caddy.
-const LocalFile = "./layers.caddy"
-
-// localFile is the resolved absolute-or-relative path to the on-disk layer for
-// the current worktree root. It is set by SetWorktree and defaults to LocalFile.
-var localFile = LocalFile
-
-// SetWorktree points the layer at root: the on-disk layer becomes
-// root/layers.caddy. An empty root keeps the default (./layers.caddy). It is
-// called once at startup by the serve command.
-func SetWorktree(root string) {
-	if root == "" || root == "." {
-		localFile = LocalFile
-		return
-	}
-	localFile = root + "/layers.caddy"
-}
-
-// Path returns the resolved on-disk layer path for the current worktree root.
-func Path() string { return localFile }
 
 // Layer is a named layer that is superimposed over the layers before it.
 type Layer struct {
@@ -116,25 +80,15 @@ func requireLayerAdapter(adapters map[string]caddyconfig.Adapter) caddyconfig.Ad
 	return native
 }
 
-// Adapter adapts a layer to Caddy JSON after superimposing layer's
-// layers over it. It is registered as the "layers" config adapter, so
-// `caddy run --config layers.caddy --adapter layers` gives the layers
-// priority over the local file.
+// Adapter adapts a config to Caddy JSON after superimposing the layers its
+// `layer <path>` global options name over it. It is registered as the "layers"
+// config adapter, so `caddy run --config layers.caddy --adapter layers` gives
+// the layers priority over the config body.
 type Adapter struct{}
-
-// localConfig is the appliance's embedded config, set by the serve command
-// before the adapter runs. It is the highest layer and carries the
-// `layer ./layers.caddy` line that pulls in the on-disk site layer. The layer
-// plugin itself does not embed it: that belongs to the appliance.
-var localConfig []byte
-
-// SetLocalConfig sets the embedded local config the adapter superimposes as the
-// highest layer. It is called once at startup by the serve command.
-func SetLocalConfig(cfg []byte) { localConfig = cfg }
 
 // Adapt implements caddyconfig.Adapter.
 func (Adapter) Adapt(body []byte, options map[string]any) ([]byte, []caddyconfig.Warning, error) {
-	merged, err := Apply(body, DefaultLayers(localConfig, body)...)
+	merged, err := Apply(body, layerStack(body)...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -150,123 +104,19 @@ func (Adapter) Adapt(body []byte, options map[string]any) ([]byte, []caddyconfig
 		return nil, nil, fmt.Errorf("the caddyfile config adapter is not registered")
 	}
 
-	// record the reload source so a SIGUSR1 (if one ever arrives) re-parses
-	// ./layers.caddy and re-applies the layers, without any runtime command
-	caddy.SetLastConfig(localFile, "caddyfile", func(file, adapter string) error {
-		cfg, _, _, err := caddycmd.LoadConfig(file, adapter)
-		if err != nil {
-			return err
-		}
-		return caddy.Load(cfg, true)
-	})
-
 	return nativeAdapter.Adapt(merged, options)
 }
 
-// Watch hot-reloads the config in-process when localFile changes, using
-// inotify (fsnotify) rather than polling. It is the appliance's only reload
-// path: no command, no signal, no external process. It blocks until the
-// process exits, so callers run it in a goroutine. A parse error is logged
-// and the last good config is kept serving.
-func Watch() {
-	logger := func() *zap.Logger {
-		return caddy.Log().Named("layer").With(zap.String("file", localFile))
-	}
-
-	if _, err := os.Stat(localFile); err != nil {
-		logger().Warn("cannot read layer; not watching", zap.Error(err))
-		return
-	}
-
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		logger().Warn("cannot create inotify watcher; not watching", zap.Error(err))
-		return
-	}
-	defer watcher.Close()
-
-	// watch the directory, not the file: an atomic save (write temp +
-	// rename over the target) replaces the inode, and a watch on the old
-	// inode would never fire again. Watching the parent catches the rename
-	// and the create of the new file.
-	dir := filepath.Dir(localFile)
-	if err := watcher.Add(dir); err != nil {
-		logger().Warn("cannot watch layer directory; not watching", zap.Error(err), zap.String("dir", dir))
-		return
-	}
-
-	logger().Info("watching layer for changes")
-
-	for {
-		select {
-		case ev, ok := <-watcher.Events:
-			if !ok {
-				return
-			}
-			if ev.Name != localFile {
-				continue
-			}
-			// only react to events that can change the file's content;
-			// chmod and other metadata-only events are ignored
-			if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) == 0 {
-				continue
-			}
-			logger().Info("layer changed; reloading")
-			if err := Reload(); err != nil {
-				logger().Error("reload failed; keeping last config", zap.Error(err))
-			}
-		case err, ok := <-watcher.Errors:
-			if !ok {
-				return
-			}
-			logger().Error("watcher error", zap.Error(err))
-		}
-	}
-}
-
-// Reload re-adapts the embedded layer stack over the on-disk layer and loads
-// the result in-process. It mirrors the adapter's Adapt path so a reload sees
-// exactly what a cold start would. It is the appliance's reload primitive: the
-// `reload` command and the watcher both call it, and neither shells out.
-func Reload() error {
-	body, err := os.ReadFile(localFile)
-	if err != nil {
-		return err
-	}
-	merged, err := Apply(body, DefaultLayers(localConfig, body)...)
-	if err != nil {
-		return err
-	}
-	merged, err = ExpandConsts(merged)
-	if err != nil {
-		return err
-	}
-	if nativeAdapter == nil {
-		return fmt.Errorf("the caddyfile config adapter is not registered")
-	}
-	cfg, _, err := nativeAdapter.Adapt(merged, nil)
-	if err != nil {
-		return err
-	}
-	return caddy.Load(cfg, false)
-}
-
-// DefaultLayers returns the layers the adapter superimposes over local, in
-// order: local first (highest), then any `layer <path>` global options declared
-// in body, then the default file (lowest). local is the appliance's embedded
-// config; it carries the `layer ./layers.caddy` line that pulls in the on-disk
-// site layer.
-//
-// The paths come from body rather than from the adapter's options parameter:
-// Caddy's options parameter carries command-line options, not the Caddyfile's
-// global options block, so the `layer` global option is read back out of the
-// config text itself.
-func DefaultLayers(local, body []byte) []Layer {
-	layers := []Layer{{Name: "local", Data: local}}
-	for _, path := range layerPaths(body) {
+// layerStack builds the layers named by the `layer` global options in body, in
+// source order. A path that cannot be read yields a nil-data layer, which Apply
+// skips.
+func layerStack(body []byte) []Layer {
+	paths := layerPaths(body)
+	layers := make([]Layer, 0, len(paths))
+	for _, path := range paths {
 		layers = append(layers, Layer{Name: "layer " + strconv.Quote(path), Data: readFile(path)})
 	}
-	return append(layers, Layer{Name: "default", Data: readDefaultFile()})
+	return layers
 }
 
 // layerPaths returns the `layer <path>` global options declared in body, in
@@ -294,12 +144,12 @@ func layerPaths(body []byte) []string {
 	return paths
 }
 
-// Apply superimposes each layer over local, in order, so that later layers take
+// Apply superimposes each layer over base, in order, so that later layers take
 // precedence over earlier ones. Empty layers are skipped. Each layer is
 // normalized after it is merged, so a sigil-marked name defined in any layer is
 // usable bare in any layer, and an explicit import stays the same text.
-func Apply(local []byte, layers ...Layer) ([]byte, error) {
-	merged := local
+func Apply(base []byte, layers ...Layer) ([]byte, error) {
+	merged := base
 	for _, layer := range layers {
 		if len(bytes.TrimSpace(layer.Data)) == 0 {
 			continue
@@ -313,14 +163,113 @@ func Apply(local []byte, layers ...Layer) ([]byte, error) {
 	return ExpandSigils(merged)
 }
 
-// readDefaultFile returns the default layer, or nil when there is none. A
-// missing file is not an error: the layer is simply skipped.
-func readDefaultFile() []byte {
-	path := os.Getenv(DefaultFileEnv)
-	if path == "" {
-		path = DefaultFile
+// Watch hot-reloads the config in-process when the original config or any
+// layer file it names changes, using inotify (fsnotify) rather than polling.
+// It watches the config path the appliance passes in plus every path that
+// config names with `layer`, so there is no hardcoded file. It blocks until
+// the process exits, so callers run it in a goroutine. A parse error is logged
+// and the last good config is kept serving.
+func Watch(configPath string) {
+	logger := func() *zap.Logger {
+		return caddy.Log().Named("layer")
 	}
-	return readFile(path)
+
+	body, err := os.ReadFile(configPath)
+	if err != nil {
+		logger().Warn("cannot read config; not watching", zap.Error(err), zap.String("file", configPath))
+		return
+	}
+
+	paths := append([]string{configPath}, layerPaths(body)...)
+
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		logger().Warn("cannot create inotify watcher; not watching", zap.Error(err))
+		return
+	}
+	defer watcher.Close()
+
+	// watch the directories, not the files: an atomic save (write temp +
+	// rename over the target) replaces the inode, and a watch on the old
+	// inode would never fire again. Watching the parent catches the rename
+	// and the create of the new file.
+	watched := map[string]bool{}
+	for _, path := range paths {
+		dir := filepath.Dir(path)
+		if watched[dir] {
+			continue
+		}
+		watched[dir] = true
+		if err := watcher.Add(dir); err != nil {
+			logger().Warn("cannot watch directory; skipping", zap.Error(err), zap.String("dir", dir))
+		}
+	}
+
+	logger().Info("watching config and layers for changes", zap.Strings("files", paths))
+
+	for {
+		select {
+		case ev, ok := <-watcher.Events:
+			if !ok {
+				return
+			}
+			if !contains(paths, ev.Name) {
+				continue
+			}
+			// only react to events that can change the file's content;
+			// chmod and other metadata-only events are ignored
+			if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) == 0 {
+				continue
+			}
+			logger().Info("config or layer changed; reloading", zap.String("file", ev.Name))
+			if err := Reload(configPath); err != nil {
+				logger().Error("reload failed; keeping last config", zap.Error(err))
+			}
+		case err, ok := <-watcher.Errors:
+			if !ok {
+				return
+			}
+			logger().Error("watcher error", zap.Error(err))
+		}
+	}
+}
+
+// Reload re-adapts the config at configPath over the layers it names and
+// loads the result in-process. It mirrors the adapter's Adapt path so a reload
+// sees exactly what a cold start would. It is the appliance's reload
+// primitive: the `reload` command and the watcher both call it, and neither
+// shells out.
+func Reload(configPath string) error {
+	body, err := os.ReadFile(configPath)
+	if err != nil {
+		return err
+	}
+	merged, err := Apply(body, layerStack(body)...)
+	if err != nil {
+		return err
+	}
+	merged, err = ExpandConsts(merged)
+	if err != nil {
+		return err
+	}
+	if nativeAdapter == nil {
+		return fmt.Errorf("the caddyfile config adapter is not registered")
+	}
+	cfg, _, err := nativeAdapter.Adapt(merged, nil)
+	if err != nil {
+		return err
+	}
+	return caddy.Load(cfg, false)
+}
+
+// contains reports whether list holds name.
+func contains(list []string, name string) bool {
+	for _, item := range list {
+		if item == name {
+			return true
+		}
+	}
+	return false
 }
 
 // readFile returns the layer at path, or nil when it cannot be read. A missing

@@ -1,7 +1,6 @@
 package layers
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 )
@@ -13,18 +12,15 @@ func TestReadMissingLayerIsNil(t *testing.T) {
 	}
 }
 
-// DefaultLayers skips a missing `layer` path and a missing default file.
-func TestDefaultLayersSkipMissingFiles(t *testing.T) {
-	dir := t.TempDir()
-	missing := filepath.Join(dir, "nope")
-	os.Setenv(DefaultFileEnv, missing)
-	defer os.Unsetenv(DefaultFileEnv)
-
-	layers := DefaultLayers([]byte("local"), []byte("{\n\tlayer "+missing+"\n}\n"))
-	if len(layers) != 3 {
-		t.Fatalf("expected 3 layers (local + missing + default), got %d", len(layers))
+// A `layer` path that does not exist is skipped: the body still adapts.
+func TestAdaptSkipsMissingLayerPath(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope")
+	body := []byte("{\n\tlayer " + missing + "\n}\n\n:8080 {\n\trespond \"site\"\n}\n")
+	cfg, _, err := Adapter{}.Adapt(body, nil)
+	if err != nil {
+		t.Fatalf("Adapt: %v", err)
 	}
-	if layers[1].Data != nil || layers[2].Data != nil {
-		t.Error("expected missing layers to have nil data")
+	if len(cfg) == 0 {
+		t.Fatal("expected a config even with a missing layer")
 	}
 }

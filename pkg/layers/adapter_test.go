@@ -106,40 +106,6 @@ func TestParseLayerOptionNeedsAPath(t *testing.T) {
 	}
 }
 
-func TestDefaultLayersOrder(t *testing.T) {
-	dir := t.TempDir()
-	high := filepath.Join(dir, "high")
-	low := filepath.Join(dir, "low")
-	for _, p := range []string{high, low} {
-		if err := os.WriteFile(p, []byte("{\n\tadmin off\n}\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	layers := DefaultLayers([]byte("local"), []byte("{\n\tlayer "+high+"\n\tlayer "+low+"\n}\n"))
-	if len(layers) != 4 {
-		t.Fatalf("expected 4 layers (local + 2 file + default), got %d", len(layers))
-	}
-	if layers[0].Name != "local" {
-		t.Errorf("layer 0: expected the local config, got %q", layers[0].Name)
-	}
-	if layers[1].Name != "layer \""+high+"\"" {
-		t.Errorf("layer 1: expected the first path, got %q", layers[1].Name)
-	}
-	if layers[2].Name != "layer \""+low+"\"" {
-		t.Errorf("layer 2: expected the second path, got %q", layers[2].Name)
-	}
-	if layers[3].Name != "default" {
-		t.Errorf("expected default last, got %q", layers[3].Name)
-	}
-}
-
-func TestPathDefaultsToLocalFile(t *testing.T) {
-	if got := Path(); got != LocalFile {
-		t.Errorf("expected the default %q, got %q", LocalFile, got)
-	}
-}
-
 func TestReadFileReturnsContents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "layer")
 	if err := os.WriteFile(path, []byte(":80 {\n\trespond \"x\"\n}\n"), 0o644); err != nil {
@@ -147,44 +113,6 @@ func TestReadFileReturnsContents(t *testing.T) {
 	}
 	if got := string(readFile(path)); !strings.Contains(got, "respond") {
 		t.Errorf("expected the file contents, got %q", got)
-	}
-}
-
-func TestReadDefaultFileUsesEnv(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "default")
-	if err := os.WriteFile(path, []byte("admin off\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(DefaultFileEnv, path)
-	if got := string(readDefaultFile()); !strings.Contains(got, "admin off") {
-		t.Errorf("expected the env override to be read, got %q", got)
-	}
-}
-
-func TestReadDefaultFileFallsBackToDefaultFile(t *testing.T) {
-	os.Unsetenv(DefaultFileEnv)
-	if got := readDefaultFile(); got != nil {
-		t.Errorf("expected nil when %s is absent, got %q", DefaultFile, got)
-	}
-}
-
-func TestDefaultLayersReadsLayerPathsInSourceOrder(t *testing.T) {
-	dir := t.TempDir()
-	first := filepath.Join(dir, "first")
-	second := filepath.Join(dir, "second")
-	for _, p := range []string{first, second} {
-		if err := os.WriteFile(p, []byte("{\n\tdebug\n}\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv(DefaultFileEnv, filepath.Join(dir, "missing"))
-
-	layers := DefaultLayers([]byte("local"), []byte("{\n\tlayer "+first+"\n\tlayer "+second+"\n}\n"))
-	if len(layers) != 4 {
-		t.Fatalf("expected 4 layers, got %d", len(layers))
-	}
-	if layers[1].Name != "layer \""+first+"\"" || layers[2].Name != "layer \""+second+"\"" {
-		t.Errorf("expected the layer paths in source order, got %q and %q", layers[1].Name, layers[2].Name)
 	}
 }
 
@@ -207,14 +135,14 @@ func TestLayerPathsHandlesUnbalancedGlobalBlock(t *testing.T) {
 	}
 }
 
-func TestApplyNoLayersReturnsLocal(t *testing.T) {
-	local := []byte(":80 {\n\trespond \"x\"\n}\n")
-	merged, err := Apply(local)
+func TestApplyNoLayersReturnsBase(t *testing.T) {
+	base := []byte(":80 {\n\trespond \"x\"\n}\n")
+	merged, err := Apply(base)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if string(merged) != string(local) {
-		t.Errorf("expected the local config back, got %q", merged)
+	if string(merged) != string(base) {
+		t.Errorf("expected the base config back, got %q", merged)
 	}
 }
 
@@ -230,84 +158,30 @@ func TestApplyBadLayerNamesTheLayer(t *testing.T) {
 	}
 }
 
-func withWorktree(t *testing.T, dir string) {
-	t.Helper()
-	SetWorktree(dir)
-	t.Cleanup(func() { SetWorktree("") })
-}
-
-func TestAdaptUsesEmbeddedLocalConfig(t *testing.T) {
+func TestAdaptAppliesLayerPaths(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "layers.caddy"), []byte(":8080 {\n\trespond \"site\"\n}\n"), 0o644); err != nil {
+	layer := filepath.Join(dir, "base")
+	if err := os.WriteFile(layer, []byte(":8080 {\n\trespond \"layer\"\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	withWorktree(t, dir)
-	t.Setenv(DefaultFileEnv, filepath.Join(dir, "missing"))
 
-	SetLocalConfig([]byte("{\n\tadmin off\n}\n"))
-	t.Cleanup(func() { SetLocalConfig(nil) })
-
-	cfg, _, err := Adapter{}.Adapt([]byte(":8080 {\n\trespond \"site\"\n}\n"), nil)
+	body := []byte("{\n\tlayer " + layer + "\n}\n\n:8080 {\n\trespond \"site\"\n}\n")
+	cfg, _, err := Adapter{}.Adapt(body, nil)
 	if err != nil {
 		t.Fatalf("Adapt: %v", err)
 	}
-	if !strings.Contains(string(cfg), "admin") && !strings.Contains(string(cfg), "apps") {
-		t.Errorf("expected the embedded layer to be adapted, got:\n%s", cfg)
-	}
-}
-
-func TestAdaptSkipsMissingDefaultLayer(t *testing.T) {
-	dir := t.TempDir()
-	withWorktree(t, dir)
-	t.Setenv(DefaultFileEnv, filepath.Join(dir, "missing"))
-	SetLocalConfig(nil)
-
-	cfg, _, err := Adapter{}.Adapt([]byte(":8080 {\n\trespond \"site\"\n}\n"), nil)
-	if err != nil {
-		t.Fatalf("Adapt: %v", err)
-	}
-	if !strings.Contains(string(cfg), "apps") {
-		t.Errorf("expected a config, got:\n%s", cfg)
+	if !strings.Contains(string(cfg), "layer") {
+		t.Errorf("expected the layer's directive to be adapted, got:\n%s", cfg)
 	}
 }
 
 func TestAdaptExpandsConstsAndSigils(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "layers.caddy"), []byte(":8080 {\n\trespond \"site\"\n}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	withWorktree(t, dir)
-	t.Setenv(DefaultFileEnv, filepath.Join(dir, "missing"))
-	SetLocalConfig([]byte("{\n\tconst who world\n}\n\n(!base) {\n\trespond \"{who}\"\n}\n\n:8080 {\n\tbase\n}\n"))
-	t.Cleanup(func() { SetLocalConfig(nil) })
-
-	cfg, _, err := Adapter{}.Adapt([]byte(":8080 {\n\trespond \"site\"\n}\n"), nil)
+	body := []byte("{\n\tconst who world\n}\n\n(!base) {\n\trespond \"{who}\"\n}\n\n:8080 {\n\tbase\n}\n")
+	cfg, _, err := Adapter{}.Adapt(body, nil)
 	if err != nil {
 		t.Fatalf("Adapt: %v", err)
 	}
 	if !strings.Contains(string(cfg), "world") {
 		t.Errorf("expected the const and sigil to be expanded, got:\n%s", cfg)
-	}
-}
-
-func TestReloadReadsTheWorktreeLayer(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "layers.caddy")
-	if err := os.WriteFile(path, []byte(":8080 {\n\trespond \"one\"\n}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	withWorktree(t, dir)
-	t.Setenv(DefaultFileEnv, filepath.Join(dir, "missing"))
-	SetLocalConfig(nil)
-
-	if err := Reload(); err != nil {
-		t.Fatalf("Reload: %v", err)
-	}
-}
-
-func TestReloadFailsOnMissingLayer(t *testing.T) {
-	withWorktree(t, t.TempDir())
-	if err := Reload(); err == nil {
-		t.Fatal("expected an error for a missing layer")
 	}
 }

@@ -1,10 +1,10 @@
 # caddy-layers
 
 A Caddy v2 plugin that builds a site's config from **layers of Caddyfile**
-instead of one file. A trusted base layer is superimposed over the site's own
-on-disk config, the merged text is adapted to Caddy JSON, and the result is
-served. A layer that does not exist is skipped, not an error, so a site with no
-config of its own still runs.
+instead of one file. The layers a config names with `layer` global options are
+superimposed over it, the merged text is adapted to Caddy JSON, and the result is
+served. A layer that does not exist is skipped, not an error, so a config whose
+layers are missing still runs.
 
 The plugin takes over the `caddyfile` adapter name, so no `--adapter` flag is
 needed: `caddy run --config layers.caddy` is layered too. Caddy's own adapter
@@ -13,27 +13,14 @@ plugin also registers an explicit `layers` adapter name.
 
 ## Layers
 
-From highest to lowest precedence:
+A config is layered only by the `layer <path>` global options it declares. Each
+occurrence names one successive lower layer, in source order; the first listed
+is the highest. There is no built-in file name and no implicit default layer: a
+config with no `layer` lines is served as-is.
 
-| # | Layer | Source | Read |
-|---|-------|--------|------|
-| 1 | **local** | `layers.SetLocalConfig` | in-process, set by the appliance |
-| 2..n | **`layer <path>`** | each such global option, in source order | once, at adapt time |
-| last | **default** | `DefaultFile` = `/etc/caddy/layers.caddy`, or `$LAYERS_CONFIG` | once, at adapt time |
-
-- **local** is the appliance's trusted config. The plugin embeds nothing: the
-  appliance calls `layers.SetLocalConfig` before the adapter runs. It carries the
-  `layer ./layers.caddy` line that pulls in the on-disk site layer.
-- **`layer <path>`** is a global option; each occurrence adds one successive
-  lower layer, and the first one listed is the highest.
-- **default** is the lowest layer. `LAYERS_CONFIG` overrides its path.
-
-The on-disk site layer is `./layers.caddy` (`layers.LocalFile`), resolved under
-the worktree root the `serve` command was given (`layers.SetWorktree`, so
-`serve /srv/www` reads `/srv/www/layers.caddy`). It is the only file read at
-runtime and the reload source: the watcher re-parses it and re-applies every
-layer when it changes. A writable worktree therefore only lets a site break
-itself, never the trusted config.
+The plugin embeds nothing and names no file itself. The appliance decides what
+config to load and passes it to the adapter; the reload source is whatever
+`layer` paths that config names (see Reload).
 
 ## Merge
 
@@ -105,13 +92,16 @@ file.
 
 ## Reload
 
-`layers.Watch` watches the on-disk layer with inotify (via `fsnotify`) and
-re-applies every layer in-process when it changes; it never polls. The watch is
-placed on the directory rather than the file so an atomic save (write temp +
-rename) is still seen, and metadata-only events are ignored. A parse error is
-logged and the last good config keeps serving. `layers.Reload` is the underlying
-primitive and is also what the watcher calls; `Adapt` records the reload source
-with `caddy.SetLastConfig` so a config reload re-parses the same file.
+`layers.Watch(configPath)` watches the original config file **and** every file it
+names with `layer`, using inotify (via `fsnotify`), and re-applies every layer
+in-process when any of them changes; it never polls. The plugin runs its own
+watcher rather than relying on Caddy's, so a reload is always in-process. The
+watch is placed on the directories rather than the files so an atomic save
+(write temp + rename) is still seen, and metadata-only events are ignored. A
+parse error is logged and the last good config keeps serving.
+`layers.Reload(configPath)` is the underlying primitive and is also what the
+watcher calls; both re-adapt the config at `configPath`. The appliance passes
+the config path in, so the plugin never hardcodes a file name.
 
 ## Layout
 
