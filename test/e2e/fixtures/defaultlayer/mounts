@@ -1,1 +1,1 @@
-base.caddy:/etc/Archetype
+base.caddy:/etc/caddy/layers.caddy

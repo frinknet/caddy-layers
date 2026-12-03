@@ -1,0 +1,7 @@
+:80 {
+	header X-Base yes
+}
+
+:8081 {
+	header X-Base yes
+}

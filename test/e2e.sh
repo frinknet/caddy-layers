@@ -3,7 +3,7 @@
 # test/e2e/fixtures and compares exact bytes with curl.
 #
 # Each fixture directory holds:
-#   Archetype   the config the image loads (mounted at /etc/Archetype)
+#   layers.caddy   the config the image loads (mounted at /etc/caddy/layers.caddy)
 #   www/        the document root (mounted at /srv/www)
 #   expected/   files whose bytes must match the served response
 #   expected_headers  optional "Name: value" lines that must be in the response
@@ -11,7 +11,7 @@
 #   mounts      optional lines of "src:dst" extra bind mounts (e.g. a layer file)
 #   ports       optional lines of "host:container" extra published ports
 #
-# The image's default config path is /etc/Archetype, so every fixture exercises
+# The image's default config path is /etc/caddy/layers.caddy, so every fixture exercises
 # the lowest (default) layer and the `caddyfile` adapter the plugin takes over.
 set -u
 
@@ -30,6 +30,10 @@ trap cleanup EXIT INT TERM
 fail() {
   echo "FAIL: $*"
   FAILED=1
+}
+
+pass() {
+  echo "PASS: $*"
 }
 
 # extra_args <dir> <mode>  mode is "run" or "validate"
@@ -60,13 +64,13 @@ run_fixture() {
 
   # shellcheck disable=SC2046
   arch=""
-  [ -e "$dir/Archetype" ] && arch="-v $PWD/$dir/Archetype:/etc/Archetype"
+  [ -e "$dir/layers.caddy" ] && arch="-v $PWD/$dir/layers.caddy:/etc/caddy/layers.caddy"
   docker run -d --name "$cname" --no-healthcheck \
     -p 127.0.0.1:$PORT:80 \
     -v "$PWD/$dir/www":/srv/www \
     $arch \
     $(extra_args "$dir" run) \
-    "$IMAGE" run --config /etc/Archetype --adapter caddyfile \
+    "$IMAGE" run --config /etc/caddy/layers.caddy --adapter caddyfile \
     >/dev/null 2>&1 || { fail "$name: container failed to start"; return; }
 
   # wait for the server to answer
@@ -96,7 +100,7 @@ run_fixture() {
       echo "--- expected ---"; cat "$exp"
       echo "--- got ---"; cat "$got"
     else
-      echo "ok: $name /$rel"
+      pass "$name /$rel"
     fi
   done
 
@@ -109,7 +113,7 @@ run_fixture() {
       got="$WORK/$name-port$hostport"
       if curl -fsS "http://127.0.0.1:$hostport/" -o "$got" 2>/dev/null \
         && cmp -s "$got" "$dir/expected/index.html"; then
-        echo "ok: $name / (extra site :$hostport)"
+        pass "$name / (extra site :$hostport)"
       else
         fail "$name: extra site on :$hostport did not serve the expected bytes"
       fi
@@ -123,7 +127,7 @@ run_fixture() {
     while IFS= read -r line; do
       [ -n "$line" ] || continue
       if grep -q "^$line" "$hdr"; then
-        echo "ok: $name header $line"
+        pass "$name header $line"
       else
         fail "$name: missing header '$line'"
       fi
@@ -138,7 +142,7 @@ check_version() {
   want=$(sed -n 's#.*github.com/caddyserver/caddy/v2 \(v[0-9.]*\).*#\1#p' go.mod)
   got=$(docker run --rm --entrypoint /bin/caddy "$IMAGE" version 2>/dev/null | awk '{print $1}')
   if [ "$got" = "$want" ]; then
-    echo "ok: caddy version $got matches go.mod"
+    pass "caddy version $got matches go.mod"
   else
     fail "caddy version: image has '$got', go.mod wants '$want'"
   fi
@@ -150,13 +154,13 @@ check_validate_rejects() {
   dir=test/e2e/fixtures/$name
   # shellcheck disable=SC2046
   if docker run --rm \
-    -v "$PWD/$dir/broken.caddy":/etc/Archetype \
+    -v "$PWD/$dir/broken.caddy":/etc/caddy/layers.caddy \
     $(extra_args "$dir" validate) \
-    --entrypoint /bin/caddy "$IMAGE" validate --config /etc/Archetype --adapter caddyfile \
+    --entrypoint /bin/caddy "$IMAGE" validate --config /etc/caddy/layers.caddy --adapter caddyfile \
     >/dev/null 2>&1; then
     fail "$name: broken Caddyfile was accepted"
   else
-    echo "ok: $name broken Caddyfile rejected"
+    pass "$name broken Caddyfile rejected"
   fi
 }
 
@@ -174,7 +178,7 @@ for d in test/e2e/fixtures/*/; do
 done
 
 if [ "$FAILED" -ne 0 ]; then
-  echo "e2e: FAILURES"
+  echo "e2e: FAIL"
   exit 1
 fi
-echo "e2e: all checks passed"
+echo "e2e: PASS"

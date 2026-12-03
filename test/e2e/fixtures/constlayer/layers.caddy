@@ -1,0 +1,8 @@
+{
+	const who layer
+}
+
+:80 {
+	root * /srv/www
+	file_server
+}

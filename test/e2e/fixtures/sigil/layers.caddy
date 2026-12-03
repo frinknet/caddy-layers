@@ -1,0 +1,8 @@
+(!app:base) {
+	root * /srv/www
+	file_server
+}
+
+:80 {
+	app:base
+}

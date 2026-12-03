@@ -12,8 +12,8 @@ func TestSetWorktree(t *testing.T) {
 	defer SetWorktree("")
 
 	SetWorktree("/srv/www")
-	if got := Path(); got != "/srv/www/Archetype" {
-		t.Errorf("expected /srv/www/Archetype, got %q", got)
+	if got := Path(); got != "/srv/www/layers.caddy" {
+		t.Errorf("expected /srv/www/layers.caddy, got %q", got)
 	}
 
 	SetWorktree("")
@@ -37,7 +37,7 @@ func TestWatchReloadsOnChange(t *testing.T) {
 		t.Skip("inotify watcher goroutine outlives the test; not race-safe in-process")
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Archetype"), []byte(":8080 {\n\trespond \"one\"\n}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "layers.caddy"), []byte(":8080 {\n\trespond \"one\"\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -60,7 +60,7 @@ func TestWatchReloadsOnChange(t *testing.T) {
 	// give the watcher a moment to establish the inotify watch
 	time.Sleep(200 * time.Millisecond)
 
-	if err := os.WriteFile(filepath.Join(dir, "Archetype"), []byte(":8080 {\n\trespond \"two\"\n}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "layers.caddy"), []byte(":8080 {\n\trespond \"two\"\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -78,7 +78,7 @@ func TestWatchReloadsOnChange(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("Reload after change did not finish")
 		}
-		data, err := os.ReadFile(filepath.Join(dir, "Archetype"))
+		data, err := os.ReadFile(filepath.Join(dir, "layers.caddy"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +97,7 @@ func TestWatchIgnoresMissingFile(t *testing.T) {
 		t.Skip("inotify watcher goroutine outlives the test; not race-safe in-process")
 	}
 	dir := t.TempDir()
-	SetWorktree(dir) // dir has no Archetype file
+	SetWorktree(dir) // dir has no layers.caddy file
 	defer SetWorktree("")
 
 	done := make(chan struct{})

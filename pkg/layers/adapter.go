@@ -19,34 +19,34 @@ import (
 
 // DefaultFile is the config file of the lowest layer. It is superimposed over
 // the local config and under the embedded one.
-const DefaultFile = "/etc/Archetype"
+const DefaultFile = "/etc/caddy/layers.caddy"
 
 // DefaultFileEnv overrides DefaultFile.
-const DefaultFileEnv = "ARCHETYPE_CONFIG"
+const DefaultFileEnv = "LAYERS_CONFIG"
 
 // LocalFile is the on-disk layer the embedded local config pulls in through a
-// `layer ./Archetype` line. It is the only file read at runtime, and it is the
-// site's own content rather than trusted config, so a writable worktree only
+// `layer ./layers.caddy` line. It is the only file read at runtime, and it is
+// the site's own content rather than trusted config, so a writable worktree only
 // lets a site break itself. It is also the reload source: the watcher re-parses
 // it and re-applies every layer.
 //
 // It is resolved under the worktree root serve was given ("." by default), so
-// `archetype serve /srv/www` reads /srv/www/Archetype.
-const LocalFile = "./Archetype"
+// `serve /srv/www` reads /srv/www/layers.caddy.
+const LocalFile = "./layers.caddy"
 
 // localFile is the resolved absolute-or-relative path to the on-disk layer for
 // the current worktree root. It is set by SetWorktree and defaults to LocalFile.
 var localFile = LocalFile
 
-// SetWorktree points the layer at root: the on-disk layer becomes root/Archetype.
-// An empty root keeps the default (./Archetype). It is called once at startup by
-// the serve command.
+// SetWorktree points the layer at root: the on-disk layer becomes
+// root/layers.caddy. An empty root keeps the default (./layers.caddy). It is
+// called once at startup by the serve command.
 func SetWorktree(root string) {
 	if root == "" || root == "." {
 		localFile = LocalFile
 		return
 	}
-	localFile = root + "/Archetype"
+	localFile = root + "/layers.caddy"
 }
 
 // Path returns the resolved on-disk layer path for the current worktree root.
@@ -72,13 +72,13 @@ var nativeAdapter caddyconfig.Adapter
 func Register() {
 	native := requireLayerAdapter(configAdapters)
 
-	caddyconfig.RegisterAdapter("archetype", Adapter{})
+	caddyconfig.RegisterAdapter("layers", Adapter{})
 	nativeAdapter = native
 	// keep caddy's own adapter reachable for debugging an unlayered config
 	configAdapters["caddyfile-native"] = nativeAdapter
 
 	// take over the default name so that no --adapter flag is needed: plain
-	// `archetype run --config Archetype` is layered too
+	// `caddy run --config layers.caddy` is layered too
 	configAdapters["caddyfile"] = Adapter{}
 
 	// `layer <path>` is a global option: each occurrence adds a successive
@@ -107,24 +107,24 @@ func parseLayerOption(d *caddyfile.Dispenser, existing any) (any, error) {
 
 func requireLayerAdapter(adapters map[string]caddyconfig.Adapter) caddyconfig.Adapter {
 	if adapters == nil {
-		panic("archetype: caddy's config adapter registry is unavailable; the caddy version is incompatible")
+		panic("layers: caddy's config adapter registry is unavailable; the caddy version is incompatible")
 	}
 	native := adapters["caddyfile"]
 	if native == nil {
-		panic("archetype: caddy's caddyfile config adapter is unavailable; the caddy version is incompatible")
+		panic("layers: caddy's caddyfile config adapter is unavailable; the caddy version is incompatible")
 	}
 	return native
 }
 
 // Adapter adapts a layer to Caddy JSON after superimposing layer's
-// layers over it. It is registered as the "archetype" config adapter, so
-// `archetype run --config Archetype --adapter archetype` gives the layers
+// layers over it. It is registered as the "layers" config adapter, so
+// `caddy run --config layers.caddy --adapter layers` gives the layers
 // priority over the local file.
 type Adapter struct{}
 
 // localConfig is the appliance's embedded config, set by the serve command
 // before the adapter runs. It is the highest layer and carries the
-// `layer ./Archetype` line that pulls in the on-disk site layer. The layer
+// `layer ./layers.caddy` line that pulls in the on-disk site layer. The layer
 // plugin itself does not embed it: that belongs to the appliance.
 var localConfig []byte
 
@@ -151,7 +151,7 @@ func (Adapter) Adapt(body []byte, options map[string]any) ([]byte, []caddyconfig
 	}
 
 	// record the reload source so a SIGUSR1 (if one ever arrives) re-parses
-	// ./Archetype and re-applies the layers, without any runtime command
+	// ./layers.caddy and re-applies the layers, without any runtime command
 	caddy.SetLastConfig(localFile, "caddyfile", func(file, adapter string) error {
 		cfg, _, _, err := caddycmd.LoadConfig(file, adapter)
 		if err != nil {
@@ -254,7 +254,7 @@ func Reload() error {
 // DefaultLayers returns the layers the adapter superimposes over local, in
 // order: local first (highest), then any `layer <path>` global options declared
 // in body, then the default file (lowest). local is the appliance's embedded
-// config; it carries the `layer ./Archetype` line that pulls in the on-disk
+// config; it carries the `layer ./layers.caddy` line that pulls in the on-disk
 // site layer.
 //
 // The paths come from body rather than from the adapter's options parameter:
@@ -295,7 +295,9 @@ func layerPaths(body []byte) []string {
 }
 
 // Apply superimposes each layer over local, in order, so that later layers take
-// precedence over earlier ones. Empty layers are skipped.
+// precedence over earlier ones. Empty layers are skipped. Each layer is
+// normalized after it is merged, so a sigil-marked name defined in any layer is
+// usable bare in any layer, and an explicit import stays the same text.
 func Apply(local []byte, layers ...Layer) ([]byte, error) {
 	merged := local
 	for _, layer := range layers {
@@ -308,7 +310,7 @@ func Apply(local []byte, layers ...Layer) ([]byte, error) {
 		}
 		merged = next
 	}
-	return merged, nil
+	return ExpandSigils(merged)
 }
 
 // readDefaultFile returns the default layer, or nil when there is none. A

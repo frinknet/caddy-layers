@@ -143,14 +143,14 @@ func TestMergeAllowsBaseOrderToWin(t *testing.T) {
 }
 
 func TestParseRejectsUnbalancedBraces(t *testing.T) {
-	_, err := parseFile([]byte("{\n\tdebug\n"), "Archetype")
+	_, err := parseFile([]byte("{\n\tdebug\n"), "layers.caddy")
 	if err == nil {
 		t.Fatal("expected an error for an unbalanced global options block")
 	}
 }
 
 func TestParseIgnoresSnippetsAsSites(t *testing.T) {
-	parsed, err := parseFile([]byte("(snippet) {\n\trespond \"x\"\n}\n"), "Archetype")
+	parsed, err := parseFile([]byte("(snippet) {\n\trespond \"x\"\n}\n"), "layers.caddy")
 	if err != nil {
 		t.Fatalf("parseFile: %v", err)
 	}
@@ -257,20 +257,20 @@ func TestAdapterTakesOverTheDefaultName(t *testing.T) {
 	if _, ok := configAdapters["caddyfile-native"].(Adapter); ok {
 		t.Error("expected caddyfile-native to be caddy's adapter, not the layered one")
 	}
-	if _, ok := configAdapters["archetype"].(Adapter); !ok {
-		t.Error("expected the archetype name to be registered too")
+	if _, ok := configAdapters["layers"].(Adapter); !ok {
+		t.Error("expected the layers name to be registered too")
 	}
 }
 
 func TestMergeSiteBlocksIntoMatchingAddress(t *testing.T) {
 	user := ":8080 {\n\troot * /srv/www\n\tfile_server\n}\n"
-	base := ":8080 {\n\theader X-Archetype yes\n}\n"
+	base := ":8080 {\n\theader X-Layers yes\n}\n"
 
 	got, err := MergeString(user, base)
 	if err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
-	for _, want := range []string{":8080 {", "root * /srv/www", "file_server", "header X-Archetype yes"} {
+	for _, want := range []string{":8080 {", "root * /srv/www", "file_server", "header X-Layers yes"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("expected %q in the merged config, got:\n%s", want, got)
 		}
@@ -280,7 +280,7 @@ func TestMergeSiteBlocksIntoMatchingAddress(t *testing.T) {
 		t.Errorf("expected exactly one :8080 block, got %d:\n%s", n, got)
 	}
 	// the base's directive is appended after the user's, so it wins
-	if strings.Index(got, "header X-Archetype yes") < strings.Index(got, "root * /srv/www") {
+	if strings.Index(got, "header X-Layers yes") < strings.Index(got, "root * /srv/www") {
 		t.Errorf("expected the base's directives to come after the user's, got:\n%s", got)
 	}
 }
@@ -302,13 +302,13 @@ func TestMergeAddsSiteBlockForNewAddress(t *testing.T) {
 
 func TestMergeKeepsNestedBlocksIntact(t *testing.T) {
 	user := ":8080 {\n\thandle /api/* {\n\t\trespond \"api\"\n\t}\n\tfile_server\n}\n"
-	base := ":8080 {\n\theader X-Archetype yes\n}\n"
+	base := ":8080 {\n\theader X-Layers yes\n}\n"
 
 	got, err := MergeString(user, base)
 	if err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
-	for _, want := range []string{"handle /api/* {", `respond "api"`, "file_server", "header X-Archetype yes"} {
+	for _, want := range []string{"handle /api/* {", `respond "api"`, "file_server", "header X-Layers yes"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("expected %q in the merged config, got:\n%s", want, got)
 		}
@@ -320,13 +320,13 @@ func TestMergeKeepsNestedBlocksIntact(t *testing.T) {
 
 func TestMergeMatchesAddressCaseInsensitively(t *testing.T) {
 	user := "Example.COM {\n\trespond \"user\"\n}\n"
-	base := "example.com {\n\theader X-Archetype yes\n}\n"
+	base := "example.com {\n\theader X-Layers yes\n}\n"
 
 	got, err := MergeString(user, base)
 	if err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
-	if n := strings.Count(got, "{"); n < 1 || !strings.Contains(got, "header X-Archetype yes") {
+	if n := strings.Count(got, "{"); n < 1 || !strings.Contains(got, "header X-Layers yes") {
 		t.Errorf("expected the base's directive to be merged in, got:\n%s", got)
 	}
 	if n := strings.Count(got, "respond \"user\""); n != 1 {
@@ -352,13 +352,13 @@ func TestMergeDoesNotTouchSnippets(t *testing.T) {
 
 func TestMergeGlobalOptionsAndSitesTogether(t *testing.T) {
 	user := "{\n\tdebug\n}\n\n:8080 {\n\trespond \"user\"\n}\n"
-	base := "{\n\tadmin :2019\n}\n\n:8080 {\n\theader X-Archetype yes\n}\n"
+	base := "{\n\tadmin :2019\n}\n\n:8080 {\n\theader X-Layers yes\n}\n"
 
 	got, err := MergeString(user, base)
 	if err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
-	for _, want := range []string{"debug", "admin :2019", "header X-Archetype yes", `respond "user"`} {
+	for _, want := range []string{"debug", "admin :2019", "header X-Layers yes", `respond "user"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("expected %q in the merged config, got:\n%s", want, got)
 		}
@@ -370,9 +370,9 @@ func TestMergeGlobalOptionsAndSitesTogether(t *testing.T) {
 
 // TestMergeIsFailClosed covers the ways a local config might try to escape its
 // site block and take over the global options. None of them may produce a
-// config where the local file's options win over Archetype's.
+// config where the local file's options win over the base layer's.
 func TestMergeIsFailClosed(t *testing.T) {
-	base := "{\n\tadmin :2019\n}\n\n:80 {\n\theader X-Archetype yes\n}\n"
+	base := "{\n\tadmin :2019\n}\n\n:80 {\n\theader X-Layers yes\n}\n"
 
 	for name, user := range map[string]string{
 		"a global options block":      "{\n\tadmin :1234\n}\n\n:80 {\n\trespond \"x\"\n}\n",
@@ -391,7 +391,7 @@ func TestMergeIsFailClosed(t *testing.T) {
 			}
 
 			// the merged config must still be parseable...
-			merged, err := parseFile(got, "Archetype")
+			merged, err := parseFile(got, "layers.caddy")
 			if err != nil {
 				t.Fatalf("the merged config does not parse: %v\n%s", err, got)
 			}
@@ -399,7 +399,7 @@ func TestMergeIsFailClosed(t *testing.T) {
 			if merged.globals == nil {
 				t.Fatalf("the merged config has no global options block:\n%s", got)
 			}
-			// ...whose options Archetype wins, because its own come last
+			// ...whose options the base layer wins, because its own come last
 			body := string(bodyText(merged, merged.globals.first, merged.globals.last))
 			baseIdx := strings.Index(body, "admin :2019")
 			userIdx := strings.Index(body, "admin :1234")
@@ -440,5 +440,205 @@ func TestMergeEverySiteBlockAddsASiteWhenThereAreNone(t *testing.T) {
 	}
 	if n := strings.Count(got, `respond "default"`); n != 1 {
 		t.Errorf("expected the directives to be applied to the only site, got:\n%s", got)
+	}
+}
+
+func TestMergeRejectsStrayClosingBrace(t *testing.T) {
+	_, err := MergeString(":80 {\n\trespond \"x\"\n}\n}\n", "{\n\tdebug\n}\n")
+	if err == nil {
+		t.Fatal("expected an error for a stray closing brace")
+	}
+}
+
+func TestMergeRejectsLateGlobalOptionsBlock(t *testing.T) {
+	_, err := MergeString(":80 {\n\trespond \"x\"\n}\n\n{\n\tdebug\n}\n", "")
+	if err == nil {
+		t.Fatal("expected an error for a global options block that is not first")
+	}
+}
+
+func TestMergeRejectsUnbalancedSiteBlock(t *testing.T) {
+	_, err := MergeString(":80 {\n\trespond \"x\"\n", "")
+	if err == nil {
+		t.Fatal("expected an error for an unbalanced site block")
+	}
+}
+
+func TestMergeEmptyUserAndEmptyBase(t *testing.T) {
+	got, err := MergeString("", "")
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if got != "" {
+		t.Errorf("expected empty output, got %q", got)
+	}
+}
+
+func TestMergeAddsNewSiteBlockAfterUserBlocks(t *testing.T) {
+	user := ":8080 {\n\trespond \"user\"\n}\n"
+	base := ":9090 {\n\trespond \"base\"\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if strings.Index(got, ":9090") < strings.Index(got, ":8080") {
+		t.Errorf("expected the added block after the user's, got:\n%s", got)
+	}
+}
+
+func TestMergeStarBlockSkipsSnippets(t *testing.T) {
+	user := "(snip) {\n\trespond \"x\"\n}\n\n:8080 {\n\trespond \"user\"\n}\n"
+	base := "* {\n\theader X-Every yes\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	// the header belongs in the site block, not in the snippet
+	snip := got[:strings.Index(got, ":8080")]
+	if strings.Contains(snip, "X-Every") {
+		t.Errorf("expected the star block to skip the snippet, got:\n%s", got)
+	}
+	if !strings.Contains(got, "X-Every") {
+		t.Errorf("expected the star block to reach the site, got:\n%s", got)
+	}
+}
+
+func TestMergeKeepsUserBlockWhenBaseBodyAlreadyPresent(t *testing.T) {
+	user := ":8080 {\n\troot * /srv/www\n\tfile_server\n}\n"
+	base := ":8080 {\n\troot * /srv/www\n\tfile_server\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if n := strings.Count(got, "file_server"); n != 1 {
+		t.Errorf("expected the shared body not to be duplicated, got %d:\n%s", n, got)
+	}
+}
+
+func TestMergeMatchesAddressWithSpaces(t *testing.T) {
+	user := "example.com www.example.com {\n\trespond \"user\"\n}\n"
+	base := "www.example.com example.com {\n\theader X-Base yes\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if !strings.Contains(got, "X-Base") {
+		t.Errorf("expected the base body to merge into the user's block, got:\n%s", got)
+	}
+}
+
+func TestMergePreservesNestedHandlerBlocks(t *testing.T) {
+	user := ":8080 {\n\thandle /api/* {\n\t\trespond \"api\"\n\t}\n}\n"
+	base := ":8080 {\n\theader X-Base yes\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	for _, want := range []string{"handle /api/* {", `respond "api"`, "X-Base"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected %q, got:\n%s", want, got)
+		}
+	}
+}
+
+func TestMergeCommentOnlyUserWithBaseIsHandled(t *testing.T) {
+	user := "# nothing here\n"
+	base := ":8080 {\n\trespond \"base\"\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if !strings.Contains(got, ":8080") || !strings.Contains(got, "# nothing here") {
+		t.Errorf("expected both the comment and the base block, got:\n%s", got)
+	}
+}
+
+func TestMergeSnippetOnlyBaseIsCarried(t *testing.T) {
+	user := ":8080 {\n\trespond \"user\"\n}\n"
+	base := "(base) {\n\trespond \"base\"\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if !strings.Contains(got, "(base) {") {
+		t.Errorf("expected the base snippet to be carried, got:\n%s", got)
+	}
+}
+
+func TestMergeSkipsEmptyStarBlock(t *testing.T) {
+	user := ":8080 {\n\trespond \"user\"\n}\n"
+	base := "* {\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if strings.Contains(got, "* {") {
+		t.Errorf("expected an empty star block to be dropped, got:\n%s", got)
+	}
+}
+
+func TestMergeSkipsEmptyBaseSiteBlock(t *testing.T) {
+	user := ":8080 {\n\trespond \"user\"\n}\n"
+	base := ":9090 {\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if strings.Contains(got, ":9090") {
+		t.Errorf("expected an empty base block to be dropped, got:\n%s", got)
+	}
+}
+
+func TestMergeUserBlockWinsOverStarDirectiveOrder(t *testing.T) {
+	user := ":8080 {\n\trespond \"user\"\n}\n"
+	base := "* {\n\trespond \"base\"\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if strings.Index(got, `respond "base"`) < strings.Index(got, `respond "user"`) {
+		t.Errorf("expected the base directive to come last so it wins, got:\n%s", got)
+	}
+}
+
+func TestMergeTopLevelStatementKept(t *testing.T) {
+	user := "import userfile\n\n:8080 {\n\trespond \"user\"\n}\n"
+	base := "{\n\tdebug\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if !strings.Contains(got, "import userfile") {
+		t.Errorf("expected the user's import to be kept, got:\n%s", got)
+	}
+}
+
+func TestMergeUserSnippetWinsOverDifferentCase(t *testing.T) {
+	user := "(Snip) {\n\trespond \"user\"\n}\n\n:8080 {\n\timport Snip\n}\n"
+	base := "(snip) {\n\trespond \"base\"\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if !strings.Contains(got, "(Snip) {") {
+		t.Errorf("expected the user's snippet to survive, got:\n%s", got)
+	}
+	if strings.Contains(got, `respond "base"`) {
+		t.Errorf("expected the base snippet to be dropped as a duplicate, got:\n%s", got)
+	}
+}
+
+func TestMergeAddressWithPortMatches(t *testing.T) {
+	user := "http://:8080 {\n\trespond \"user\"\n}\n"
+	base := "http://:8080 {\n\theader X-Base yes\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if !strings.Contains(got, "X-Base") {
+		t.Errorf("expected the base body to merge, got:\n%s", got)
+	}
+	if n := strings.Count(got, "http://:8080 {"); n != 1 {
+		t.Errorf("expected one block for the address, got %d:\n%s", n, got)
 	}
 }
