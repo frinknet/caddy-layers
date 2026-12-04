@@ -1,0 +1,15 @@
+(!app:one) {
+	:80 {
+		root * /srv/www
+		file_server
+	}
+}
+(!app:two) {
+	:8081 {
+		root * /srv/www
+		file_server
+	}
+}
+* {
+	header X-Every yes
+}

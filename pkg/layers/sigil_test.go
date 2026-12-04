@@ -85,7 +85,7 @@ func TestExpandSigilsIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestExpandSigilsLeavesTopLevelLineAlone(t *testing.T) {
+func TestExpandSigilsExpandsTopLevelLine(t *testing.T) {
 	src := `(!app:base) {
 	root * /srv/www
 }
@@ -100,8 +100,8 @@ app:base
 	if err != nil {
 		t.Fatalf("ExpandSigils: %v", err)
 	}
-	if strings.Contains(string(got), "import app:base") {
-		t.Errorf("expected a top-level line to be left alone, got:\n%s", got)
+	if !strings.Contains(string(got), "import app:base") {
+		t.Errorf("expected the top-level reference to be expanded, got:\n%s", got)
 	}
 }
 

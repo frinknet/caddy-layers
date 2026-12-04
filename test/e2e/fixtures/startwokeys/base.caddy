@@ -1,0 +1,10 @@
+(!app:base) {
+	:80 {
+		root * /srv/www
+		file_server
+	}
+}
+* {
+	header X-One 1
+	header X-Two 2
+}

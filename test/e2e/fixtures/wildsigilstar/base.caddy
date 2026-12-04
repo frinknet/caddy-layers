@@ -1,0 +1,9 @@
+(!app:base) {
+	:80 {
+		root * /srv/www
+		file_server
+	}
+}
+* {
+	header X-Every yes
+}

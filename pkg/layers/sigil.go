@@ -30,10 +30,10 @@ const Sigil = "!"
 //	    app:base
 //	}
 //
-// which becomes `import app:base`. Only names some layer marks are rewritten,
-// so a stray line is still the error it always was. A top-level reference is
-// left alone: Caddy resolves a top-level import before any snippet is defined,
-// so it can only name a file.
+// which becomes `import app:base`. A top-level reference works too, as long as
+// the merged config defines the snippet before it: the merge carries snippets
+// above the user's own statements, so the import resolves. Only names some
+// layer marks are rewritten, so a stray line is still the error it always was.
 func ExpandSigils(src []byte) ([]byte, error) {
 	tokens, err := caddyfile.Tokenize(src, "sigil")
 	if err != nil {
@@ -69,8 +69,10 @@ func expandImports(src []byte, names map[string]bool) []byte {
 		opens := strings.Count(trimmed, "{")
 		closes := strings.Count(trimmed, "}")
 		// a line that opens a block is a definition or a site, never a
-		// reference; only a line already inside a block can be one
-		candidate := depth > 0 && opens == 0
+		// reference; a bare name on any other line is a candidate, including a
+		// top-level one, since the merged config defines the snippet before the
+		// reference that pulls it in
+		candidate := opens == 0
 		depth += opens - closes
 		if depth < 0 {
 			depth = 0

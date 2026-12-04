@@ -104,7 +104,17 @@ func (Adapter) Adapt(body []byte, options map[string]any) ([]byte, []caddyconfig
 		return nil, nil, fmt.Errorf("the caddyfile config adapter is not registered")
 	}
 
-	return nativeAdapter.Adapt(merged, options)
+	adapted, warnings, err := nativeAdapter.Adapt(merged, options)
+	if err != nil {
+		return nil, nil, err
+	}
+	// fold the `*` block into every site now that imports are resolved, so a
+	// site pulled in through a top-level sigil reference gets the `*` directives
+	adapted, err = absorbStar(adapted)
+	if err != nil {
+		return nil, nil, err
+	}
+	return adapted, warnings, nil
 }
 
 // layerStack builds the layers named by the `layer` global options in body, in
@@ -268,6 +278,10 @@ func Reload(configPath string) error {
 		return fmt.Errorf("the caddyfile config adapter is not registered")
 	}
 	cfg, _, err := nativeAdapter.Adapt(merged, nil)
+	if err != nil {
+		return err
+	}
+	cfg, err = absorbStar(cfg)
 	if err != nil {
 		return err
 	}

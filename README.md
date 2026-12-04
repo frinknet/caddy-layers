@@ -41,6 +41,14 @@ Within a block the last occurrence of a directive wins, so the base layer takes
 precedence and the user's own text is otherwise left intact. `layers.Apply`
 superimposes a whole stack in order and skips empty layers.
 
+A `*` block is absorbed into every site once the config is adapted to JSON, so
+the served config never carries a catch-all block of its own. Because this runs
+after the native caddyfile adapter has resolved every `import`, a site pulled in
+through a top-level sigil reference receives the `*` directives too, which a
+text-level merge could not reach. On a clash the `*` block wins: a header key it
+sets overrides the site's, and any other directive of the same kind replaces the
+site's.
+
 ## Consts
 
 `layers.ExpandConsts` resolves `const` directives on the token stream before the
@@ -86,9 +94,9 @@ name inside a block becomes an import:
 `layers.ExpandSigils` runs on the merged config, after `Merge` and before
 `ExpandConsts`, so a name marked in any layer is usable bare in any layer. Only
 marked names are rewritten, so a stray line is still the error it always was,
-and an explicit `import` is never touched. A top-level line is left alone: Caddy
-resolves a top-level import before any snippet exists, so it can only name a
-file.
+and an explicit `import` is never touched. A top-level reference works too, as
+long as the merged config defines the snippet before it: `Merge` carries snippets
+above the user's own statements, so the import resolves.
 
 ## Reload
 

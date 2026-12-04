@@ -503,6 +503,23 @@ func TestMergeStarBlockSkipsSnippets(t *testing.T) {
 	}
 }
 
+func TestMergeKeepsStarBlockWhenUserHasOnlySnippets(t *testing.T) {
+	// the user defines its sites through a top-level import, so it has snippet
+	// blocks but no site block for the star block to merge into
+	user := "(snip) {\n\trespond \"x\"\n}\n"
+	base := "* {\n\tinsistent {\n\t\theader X-Frame-Options DENY\n\t}\n}\n"
+	got, err := MergeString(user, base)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if !strings.Contains(got, "* {") {
+		t.Errorf("expected the star block to survive as its own block, got:\n%s", got)
+	}
+	if !strings.Contains(got, "X-Frame-Options DENY") {
+		t.Errorf("expected the star block directives to be kept, got:\n%s", got)
+	}
+}
+
 func TestMergeKeepsUserBlockWhenBaseBodyAlreadyPresent(t *testing.T) {
 	user := ":8080 {\n\troot * /srv/www\n\tfile_server\n}\n"
 	base := ":8080 {\n\troot * /srv/www\n\tfile_server\n}\n"
