@@ -1,0 +1,6 @@
+import /snippets.caddy
+
+:80 {
+	root * /srv/www
+	file_server
+}

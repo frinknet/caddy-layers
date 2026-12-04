@@ -149,6 +149,18 @@ func layerPaths(body []byte) []string {
 // normalized after it is merged, so a sigil-marked name defined in any layer is
 // usable bare in any layer, and an explicit import stays the same text.
 func Apply(base []byte, layers ...Layer) ([]byte, error) {
+	sources := make([]layerSource, 0, len(layers)+1)
+	sources = append(sources, layerSource{"configuration", base})
+	for _, layer := range layers {
+		if len(bytes.TrimSpace(layer.Data)) == 0 {
+			continue
+		}
+		sources = append(sources, layerSource{layer.Name, layer.Data})
+	}
+	if err := checkDuplicateSnippets(sources); err != nil {
+		return nil, err
+	}
+
 	merged := base
 	for _, layer := range layers {
 		if len(bytes.TrimSpace(layer.Data)) == 0 {

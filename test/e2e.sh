@@ -8,6 +8,7 @@
 #   expected/   files whose bytes must match the served response
 #   expected_headers  optional "Name: value" lines that must be in the response
 #   broken.caddy      optional config that `caddy validate` must reject
+#   expected_error    optional lines that must appear in the validate output
 #   mounts      optional lines of "src:dst" extra bind mounts (e.g. a layer file)
 #   ports       optional lines of "host:container" extra published ports
 #
@@ -152,15 +153,29 @@ check_version() {
 check_validate_rejects() {
   name=$1
   dir=test/e2e/fixtures/$name
+  out="$WORK/$name-validate"
   # shellcheck disable=SC2046
   if docker run --rm \
     -v "$PWD/$dir/broken.caddy":/etc/caddy/layers.caddy \
     $(extra_args "$dir" validate) \
     --entrypoint /bin/caddy "$IMAGE" validate --config /etc/caddy/layers.caddy --adapter caddyfile \
-    >/dev/null 2>&1; then
+    >"$out" 2>&1; then
     fail "$name: broken Caddyfile was accepted"
-  else
-    pass "$name broken Caddyfile rejected"
+    return
+  fi
+  pass "$name broken Caddyfile rejected"
+
+  # the rejection must name what is wrong, not just fail for any reason
+  if [ -e "$dir/expected_error" ]; then
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      if grep -qF "$line" "$out"; then
+        pass "$name error mentions $line"
+      else
+        fail "$name: validate output is missing '$line'"
+        echo "--- validate output ---"; cat "$out"
+      fi
+    done < "$dir/expected_error"
   fi
 }
 
