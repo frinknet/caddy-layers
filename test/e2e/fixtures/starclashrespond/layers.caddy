@@ -1,5 +1,6 @@
-{
-	layer /base.caddy
+:80 {
+	respond "site loses"
 }
-
-app:base
+* {
+	respond "star wins"
+}

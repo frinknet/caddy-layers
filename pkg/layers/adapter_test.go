@@ -174,14 +174,3 @@ func TestAdaptAppliesLayerPaths(t *testing.T) {
 		t.Errorf("expected the layer's directive to be adapted, got:\n%s", cfg)
 	}
 }
-
-func TestAdaptExpandsConstsAndSigils(t *testing.T) {
-	body := []byte("{\n\tconst who world\n}\n\n(!base) {\n\trespond \"{who}\"\n}\n\n:8080 {\n\tbase\n}\n")
-	cfg, _, err := Adapter{}.Adapt(body, nil)
-	if err != nil {
-		t.Fatalf("Adapt: %v", err)
-	}
-	if !strings.Contains(string(cfg), "world") {
-		t.Errorf("expected the const and sigil to be expanded, got:\n%s", cfg)
-	}
-}

@@ -1,5 +1,8 @@
-{
-	layer /base.caddy
+:80 {
+	header X-Site site
+	root * /srv/www
+	file_server
 }
-
-app:base
+* {
+	header +X-Add foo
+}

@@ -20,7 +20,8 @@ IMAGE=$(sed -n 's/^Caddy Plugin: //p' ./NOTICE):test
 PORT=8080
 BASE=http://127.0.0.1:$PORT
 WORK=$(mktemp -d)
-FAILED=0
+PASS=0
+FAIL=0
 
 cleanup() {
   docker rm -f e2e-layer >/dev/null 2>&1 || true
@@ -30,11 +31,12 @@ trap cleanup EXIT INT TERM
 
 fail() {
   echo "FAIL: $*"
-  FAILED=1
+  FAIL=$((FAIL + 1))
 }
 
 pass() {
   echo "PASS: $*"
+  PASS=$((PASS + 1))
 }
 
 # extra_args <dir> <mode>  mode is "run" or "validate"
@@ -192,8 +194,9 @@ for d in test/e2e/fixtures/*/; do
   check_validate_rejects "$(basename "$d")"
 done
 
-if [ "$FAILED" -ne 0 ]; then
-  echo "e2e: FAIL"
-  exit 1
-fi
-echo "e2e: PASS"
+echo ""
+echo "=========================================="
+echo "  PASS: $PASS   FAIL: $FAIL"
+echo "=========================================="
+[ "$FAIL" -eq 0 ] && echo "ALL TESTS PASSED" || echo "SOME TESTS FAILED"
+exit "$FAIL"

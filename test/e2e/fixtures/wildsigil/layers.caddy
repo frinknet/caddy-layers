@@ -1,7 +1,0 @@
-{
-	layer /base.caddy
-}
-
-:80 {
-	app:base
-}

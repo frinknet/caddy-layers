@@ -93,13 +93,6 @@ func (Adapter) Adapt(body []byte, options map[string]any) ([]byte, []caddyconfig
 		return nil, nil, err
 	}
 
-	// resolve `const` directives on the merged token stream before the native
-	// caddyfile adapter runs, so they are plain strings by the time it sees them
-	merged, err = ExpandConsts(merged)
-	if err != nil {
-		return nil, nil, err
-	}
-
 	if nativeAdapter == nil {
 		return nil, nil, fmt.Errorf("the caddyfile config adapter is not registered")
 	}
@@ -182,7 +175,7 @@ func Apply(base []byte, layers ...Layer) ([]byte, error) {
 		}
 		merged = next
 	}
-	return ExpandSigils(merged)
+	return merged, nil
 }
 
 // Watch hot-reloads the config in-process when the original config or any
@@ -267,10 +260,6 @@ func Reload(configPath string) error {
 		return err
 	}
 	merged, err := Apply(body, layerStack(body)...)
-	if err != nil {
-		return err
-	}
-	merged, err = ExpandConsts(merged)
 	if err != nil {
 		return err
 	}

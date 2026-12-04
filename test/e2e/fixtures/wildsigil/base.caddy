@@ -1,4 +1,0 @@
-(!app:base) {
-	root * /srv/www
-	file_server
-}

@@ -1,8 +1,0 @@
-(!app:base) {
-	:80 {
-		respond "site loses"
-	}
-}
-* {
-	respond "star wins"
-}
