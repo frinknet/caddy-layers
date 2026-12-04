@@ -164,8 +164,6 @@ func TestAbsorbStarRemovesLoneStarServer(t *testing.T) {
 }
 
 func TestAbsorbStarKeepsServerLevelFields(t *testing.T) {
-	// a `*` block that shares a server with a site keeps the server's own
-	// fields (logs, tls, ...) when only its catch-all route is removed
 	in := `{"apps":{"http":{"servers":{
 		"srv0":{"listen":[":443"],"logs":{"default":{"level":"DEBUG"}},"routes":[
 			{"match":[{"host":["*"]}],"handle":[{"handler":"subroute","routes":[{"handle":[{"handler":"headers","response":{"set":{"X-Every":["yes"]}}}]}]}],"terminal":true},
@@ -176,6 +174,23 @@ func TestAbsorbStarKeepsServerLevelFields(t *testing.T) {
 		"srv0":{"listen":[":443"],"logs":{"default":{"level":"DEBUG"}},"routes":[
 			{"match":[{"host":["bobavich.com"]}],"handle":[{"handler":"headers","response":{"set":{"X-Every":["yes"]}}},{"handler":"static_response","body":"bob"}]}
 		]}
+	}}}}`
+	got, err := absorbStar([]byte(in))
+	if err != nil {
+		t.Fatalf("absorbStar: %v", err)
+	}
+	assertJSONEqual(t, got, []byte(want))
+}
+
+func TestAbsorbStarPreservesUnknownHandlerFields(t *testing.T) {
+	// a plugin handler (e.g. "insistent") carries its own fields; the merge
+	// keeps them while the star still wins the header keys it sets
+	in := `{"apps":{"http":{"servers":{
+		"srv0":{"listen":[":443"],"routes":[{"match":[{"host":["*"]}],"handle":[{"handler":"subroute","routes":[{"handle":[{"handler":"headers","insistent":true,"response":{"set":{"X-Every":["yes"]}}}]}]}],"terminal":true}]},
+		"srv1":{"listen":[":80"],"routes":[{"handle":[{"handler":"headers","response":{"set":{"X-Site":["site"]}}}]}]}
+	}}}}`
+	want := `{"apps":{"http":{"servers":{
+		"srv1":{"listen":[":80"],"routes":[{"handle":[{"handler":"headers","insistent":true,"response":{"set":{"X-Every":["yes"],"X-Site":["site"]}}}]}]}
 	}}}}`
 	got, err := absorbStar([]byte(in))
 	if err != nil {

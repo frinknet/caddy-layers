@@ -190,12 +190,24 @@ func mergeHeaders(site, star map[string]any) map[string]any {
 	}
 	response["set"] = set
 
-	merged := map[string]any{"handler": "headers", "response": response}
+	// start from the star handler so its own fields (an "insistent" flag, a
+	// request block, anything a plugin adds) survive; the star wins the clash
+	merged := make(map[string]any, len(star)+1)
+	for key, value := range star {
+		if key == "response" {
+			continue
+		}
+		merged[key] = value
+	}
+	merged["response"] = response
+	// keep the site's extra fields the star does not set
 	for key, value := range site {
 		if key == "handler" || key == "response" {
 			continue
 		}
-		merged[key] = value
+		if _, exists := merged[key]; !exists {
+			merged[key] = value
+		}
 	}
 	return merged
 }
