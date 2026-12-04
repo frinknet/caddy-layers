@@ -31,8 +31,9 @@ global options blocks and two site blocks for the same address:
 - a base site block is appended to the user's block with the same address keys,
   unless the user's block already contains every line of the base's body (so a
   shared snippet or import is not duplicated);
-- a base `*` block stands for every site, so a layer can add directives to all
-  of them; an empty user layer takes the `*` block as-is;
+- a base `*` block stands for every site; it is kept as its own block and folded
+  into every site after adaptation (see below), so it reaches sites defined in any
+  layer and sites pulled in through an import alike;
 - snippets and top-level `import`s a layer defines are carried over, so a snippet
   the base defines is available to a user block that imports it, and a user's own
   definition of a shared snippet wins.

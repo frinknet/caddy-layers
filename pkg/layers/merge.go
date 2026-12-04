@@ -296,22 +296,13 @@ func mergeSiteBlocks(user []byte, base *parsedFile) ([]byte, error) {
 		}
 
 		// a "*" block in a layer stands for every site rather than for a site
-		// of its own, so that a layer can add directives to all of them
+		// of its own. It is kept as its own block and folded into every site
+		// after adaptation (absorbStar), so a site defined in any layer or
+		// pulled in through a top-level import gets the same directives; a
+		// text-level injection here would reach only the literal blocks and
+		// leave the imported ones behind.
 		if isEverySite(baseBlock.keys) {
-			injected := false
-			for i := range userFile.blocks {
-				if userFile.blocks[i].snippet() {
-					continue
-				}
-				before[userFile.blocks[i].closeLine] = append(before[userFile.blocks[i].closeLine], string(baseBlock.body))
-				injected = true
-			}
-			// with no site of its own to merge into (the user may define its
-			// sites through a top-level import), the "*" block stands alone so
-			// it still applies to every site rather than being dropped
-			if !injected {
-				added = append(added, baseBlock)
-			}
+			added = append(added, baseBlock)
 			continue
 		}
 

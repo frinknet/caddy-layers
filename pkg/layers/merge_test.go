@@ -413,7 +413,7 @@ func TestMergeIsFailClosed(t *testing.T) {
 	}
 }
 
-func TestMergeAppliesEverySiteBlockToAllSites(t *testing.T) {
+func TestMergeKeepsEverySiteBlockStandalone(t *testing.T) {
 	user := "a.com {\n\trespond \"a\"\n}\n\nb.com {\n\trespond \"b\"\n}\n"
 	base := "* {\n\tinsistent {\n\t\theader X-Frame-Options DENY\n\t}\n}\n"
 
@@ -422,16 +422,17 @@ func TestMergeAppliesEverySiteBlockToAllSites(t *testing.T) {
 		t.Fatalf("Merge: %v", err)
 	}
 
-	if n := strings.Count(got, "insistent"); n != 2 {
-		t.Errorf("expected the directives to be applied to both sites, got %d:\n%s", n, got)
+	// the "*" block is kept as its own block, not injected into the sites, so
+	// that absorbStar can fold it into every site (including imported ones)
+	if n := strings.Count(got, "insistent"); n != 1 {
+		t.Errorf("expected the star block kept once, not injected per site, got %d:\n%s", n, got)
 	}
-	// the "*" block must not have become a site of its own
-	if strings.Contains(got, "* {") {
-		t.Errorf("expected no catch-all site to be added:\n%s", got)
+	if !strings.Contains(got, "* {") {
+		t.Errorf("expected the catch-all block to survive as its own block:\n%s", got)
 	}
 }
 
-func TestMergeEverySiteBlockAddsASiteWhenThereAreNone(t *testing.T) {
+func TestMergeEverySiteBlockStaysStandaloneWithNoSites(t *testing.T) {
 	base := "* {\n\trespond \"default\"\n}\n"
 
 	got, err := MergeString(":8080 {\n\trespond \"user\"\n}\n", base)
@@ -439,7 +440,10 @@ func TestMergeEverySiteBlockAddsASiteWhenThereAreNone(t *testing.T) {
 		t.Fatalf("Merge: %v", err)
 	}
 	if n := strings.Count(got, `respond "default"`); n != 1 {
-		t.Errorf("expected the directives to be applied to the only site, got:\n%s", got)
+		t.Errorf("expected the star block kept once, got:\n%s", got)
+	}
+	if !strings.Contains(got, "* {") {
+		t.Errorf("expected the catch-all block to survive as its own block:\n%s", got)
 	}
 }
 
@@ -493,13 +497,13 @@ func TestMergeStarBlockSkipsSnippets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
-	// the header belongs in the site block, not in the snippet
+	// the star block stays out of the snippet and is kept as its own block
 	snip := got[:strings.Index(got, ":8080")]
 	if strings.Contains(snip, "X-Every") {
 		t.Errorf("expected the star block to skip the snippet, got:\n%s", got)
 	}
-	if !strings.Contains(got, "X-Every") {
-		t.Errorf("expected the star block to reach the site, got:\n%s", got)
+	if !strings.Contains(got, "* {") || !strings.Contains(got, "X-Every") {
+		t.Errorf("expected the star block to survive standalone, got:\n%s", got)
 	}
 }
 
@@ -594,6 +598,21 @@ func TestMergeSkipsEmptyStarBlock(t *testing.T) {
 	}
 }
 
+func TestIsEverySiteOnlyBareStar(t *testing.T) {
+	cases := map[string]bool{
+		"*":              true,
+		"*.*":            false,
+		"*.example.com":  false,
+		"*.*.*.*.nip.io": false,
+		"example.com":    false,
+	}
+	for keys, want := range cases {
+		if got := isEverySite(keys); got != want {
+			t.Errorf("isEverySite(%q) = %v, want %v", keys, got, want)
+		}
+	}
+}
+
 func TestMergeSkipsEmptyBaseSiteBlock(t *testing.T) {
 	user := ":8080 {\n\trespond \"user\"\n}\n"
 	base := ":9090 {\n}\n"
@@ -613,8 +632,12 @@ func TestMergeUserBlockWinsOverStarDirectiveOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
-	if strings.Index(got, `respond "base"`) < strings.Index(got, `respond "user"`) {
-		t.Errorf("expected the base directive to come last so it wins, got:\n%s", got)
+	// the star block is standalone, so the user's block is left untouched
+	if !strings.Contains(got, "* {") || !strings.Contains(got, `respond "base"`) {
+		t.Errorf("expected the star block kept standalone, got:\n%s", got)
+	}
+	if !strings.Contains(got, `respond "user"`) {
+		t.Errorf("expected the user's directive to be kept, got:\n%s", got)
 	}
 }
 

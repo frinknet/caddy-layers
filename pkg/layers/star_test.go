@@ -152,11 +152,46 @@ func TestAbsorbStarMergesAddAndSetHeaders(t *testing.T) {
 }
 
 func TestAbsorbStarRemovesLoneStarServer(t *testing.T) {
-	// a config whose only server is the `*` catch-all is left with no servers
 	in := `{"apps":{"http":{"servers":{
 		"srv0":{"listen":[":443"],"routes":[{"match":[{"host":["*"]}],"handle":[{"handler":"subroute","routes":[{"handle":[{"handler":"headers","response":{"set":{"X-Every":["yes"]}}}]}]}],"terminal":true}]}
 	}}}}`
 	want := `{"apps":{"http":{"servers":{}}}}`
+	got, err := absorbStar([]byte(in))
+	if err != nil {
+		t.Fatalf("absorbStar: %v", err)
+	}
+	assertJSONEqual(t, got, []byte(want))
+}
+
+func TestAbsorbStarKeepsServerLevelFields(t *testing.T) {
+	// a `*` block that shares a server with a site keeps the server's own
+	// fields (logs, tls, ...) when only its catch-all route is removed
+	in := `{"apps":{"http":{"servers":{
+		"srv0":{"listen":[":443"],"logs":{"default":{"level":"DEBUG"}},"routes":[
+			{"match":[{"host":["*"]}],"handle":[{"handler":"subroute","routes":[{"handle":[{"handler":"headers","response":{"set":{"X-Every":["yes"]}}}]}]}],"terminal":true},
+			{"match":[{"host":["bobavich.com"]}],"handle":[{"handler":"static_response","body":"bob"}]}
+		]}
+	}}}}`
+	want := `{"apps":{"http":{"servers":{
+		"srv0":{"listen":[":443"],"logs":{"default":{"level":"DEBUG"}},"routes":[
+			{"match":[{"host":["bobavich.com"]}],"handle":[{"handler":"headers","response":{"set":{"X-Every":["yes"]}}},{"handler":"static_response","body":"bob"}]}
+		]}
+	}}}}`
+	got, err := absorbStar([]byte(in))
+	if err != nil {
+		t.Fatalf("absorbStar: %v", err)
+	}
+	assertJSONEqual(t, got, []byte(want))
+}
+
+func TestAbsorbStarLeavesWildcardHostSite(t *testing.T) {
+	in := `{"apps":{"http":{"servers":{
+		"srv0":{"listen":[":443"],"routes":[{"match":[{"host":["*"]}],"handle":[{"handler":"subroute","routes":[{"handle":[{"handler":"headers","response":{"set":{"X-Every":["yes"]}}}]}]}],"terminal":true}]},
+		"srv1":{"listen":[":443"],"routes":[{"match":[{"host":["*.*"]}],"handle":[{"handler":"static_response","body":"wild"}]}]}
+	}}}}`
+	want := `{"apps":{"http":{"servers":{
+		"srv1":{"listen":[":443"],"routes":[{"match":[{"host":["*.*"]}],"handle":[{"handler":"headers","response":{"set":{"X-Every":["yes"]}}},{"handler":"static_response","body":"wild"}]}]}
+	}}}}`
 	got, err := absorbStar([]byte(in))
 	if err != nil {
 		t.Fatalf("absorbStar: %v", err)

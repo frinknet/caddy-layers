@@ -1,0 +1,10 @@
+{
+	layer /base.caddy
+}
+
+app:base
+
+:8081 {
+	root * /srv/www
+	file_server
+}
