@@ -49,21 +49,21 @@ func TestCheckDuplicateSnippetsIgnoresEmptySnippet(t *testing.T) {
 	// a snippet with no options is a stub other layers fill in, so two of them
 	// are not a conflict
 	src := []byte("(host:test) {\n}\n\n(host:test) {\n}\n\n:80 {\n\trespond \"x\"\n}\n")
-	if err := checkDuplicateSnippets([]layerSource{{"configuration", src}}); err != nil {
+	if err := checkDuplicateSnippets([]layerSource{{"configuration", src, LocalFS, ""}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
 func TestCheckDuplicateSnippetsIgnoresCommentOnlySnippet(t *testing.T) {
 	src := []byte("(host:test) {\n\t# nothing here\n}\n\n(host:test) {\n\t# nor here\n}\n\n:80 {\n\trespond \"x\"\n}\n")
-	if err := checkDuplicateSnippets([]layerSource{{"configuration", src}}); err != nil {
+	if err := checkDuplicateSnippets([]layerSource{{"configuration", src, LocalFS, ""}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
 func TestCheckDuplicateSnippetsMatchesNameCaseInsensitively(t *testing.T) {
 	src := []byte("(Host:Test) {\n\trespond \"a\"\n}\n\n(host:test) {\n\trespond \"b\"\n}\n\n:80 {\n\trespond \"x\"\n}\n")
-	err := checkDuplicateSnippets([]layerSource{{"configuration", src}})
+	err := checkDuplicateSnippets([]layerSource{{"configuration", src, LocalFS, ""}})
 	if err == nil {
 		t.Fatal("expected a duplicate snippet error")
 	}
@@ -74,7 +74,7 @@ func TestCheckDuplicateSnippetsMatchesNameCaseInsensitively(t *testing.T) {
 
 func TestCheckDuplicateSnippetsReportsEveryLine(t *testing.T) {
 	src := []byte("(host:test) {\n\trespond \"a\"\n}\n\n(host:test) {\n\trespond \"b\"\n}\n\n:80 {\n\trespond \"x\"\n}\n")
-	err := checkDuplicateSnippets([]layerSource{{"configuration", src}})
+	err := checkDuplicateSnippets([]layerSource{{"configuration", src, LocalFS, ""}})
 	if err == nil {
 		t.Fatal("expected a duplicate snippet error")
 	}
@@ -88,7 +88,7 @@ func TestCheckDuplicateSnippetsReportsEveryLine(t *testing.T) {
 func TestCheckDuplicateSnippetsSpansLayers(t *testing.T) {
 	base := []byte("(host:test) {\n\trespond \"a\"\n}\n\n:80 {\n\trespond \"x\"\n}\n")
 	layer := []byte("(host:test) {\n\trespond \"b\"\n}\n")
-	err := checkDuplicateSnippets([]layerSource{{"configuration", base}, {"staging", layer}})
+	err := checkDuplicateSnippets([]layerSource{{"configuration", base, LocalFS, ""}, {"staging", layer, LocalFS, ""}})
 	if err == nil {
 		t.Fatal("expected a duplicate snippet error")
 	}
@@ -101,7 +101,7 @@ func TestCheckDuplicateSnippetsSpansLayers(t *testing.T) {
 
 func TestCheckDuplicateSnippetsSortsAndJoinsDuplicates(t *testing.T) {
 	src := []byte("(zeta) {\n\trespond \"z\"\n}\n\n(zeta) {\n\trespond \"z\"\n}\n\n(alpha) {\n\trespond \"a\"\n}\n\n(alpha) {\n\trespond \"a\"\n}\n\n:80 {\n\trespond \"x\"\n}\n")
-	err := checkDuplicateSnippets([]layerSource{{"configuration", src}})
+	err := checkDuplicateSnippets([]layerSource{{"configuration", src, LocalFS, ""}})
 	if err == nil {
 		t.Fatal("expected a duplicate snippet error")
 	}
@@ -117,7 +117,7 @@ func TestCheckDuplicateSnippetsFollowsNestedImports(t *testing.T) {
 	mid := writeFile(t, filepath.Join(dir, "mid.caddy"), "import "+inner+"\n")
 	base := []byte("import " + mid + "\n\n(host:test) {\n\trespond \"b\"\n}\n\n:80 {\n\trespond \"x\"\n}\n")
 
-	err := checkDuplicateSnippets([]layerSource{{"configuration", base}})
+	err := checkDuplicateSnippets([]layerSource{{"configuration", base, LocalFS, ""}})
 	if err == nil {
 		t.Fatal("expected a duplicate snippet error")
 	}
@@ -135,7 +135,7 @@ func TestCheckDuplicateSnippetsStopsOnImportCycle(t *testing.T) {
 	writeFile(t, a, "import "+b+"\n\n(host:test) {\n\trespond \"a\"\n}\n")
 	writeFile(t, b, "import "+a+"\n\n(host:test) {\n\trespond \"b\"\n}\n")
 
-	err := checkDuplicateSnippets([]layerSource{{"configuration", []byte("import " + a + "\n\n:80 {\n\trespond \"x\"\n}\n")}})
+	err := checkDuplicateSnippets([]layerSource{{"configuration", []byte("import " + a + "\n\n:80 {\n\trespond \"x\"\n}\n"), LocalFS, ""}})
 	if err == nil {
 		t.Fatal("expected a duplicate snippet error")
 	}
@@ -147,14 +147,14 @@ func TestCheckDuplicateSnippetsStopsOnImportCycle(t *testing.T) {
 func TestCheckDuplicateSnippetsSkipsMissingImports(t *testing.T) {
 	dir := t.TempDir()
 	base := []byte("import " + filepath.Join(dir, "absent.caddy") + "\n\n(host:test) {\n\trespond \"a\"\n}\n\n:80 {\n\trespond \"x\"\n}\n")
-	if err := checkDuplicateSnippets([]layerSource{{"configuration", base}}); err != nil {
+	if err := checkDuplicateSnippets([]layerSource{{"configuration", base, LocalFS, ""}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
 func TestCheckDuplicateSnippetsSkipsSnippetImport(t *testing.T) {
 	base := []byte("(host:test) {\n\trespond \"a\"\n}\n\n:80 {\n\timport host:test\n}\n")
-	if err := checkDuplicateSnippets([]layerSource{{"configuration", base}}); err != nil {
+	if err := checkDuplicateSnippets([]layerSource{{"configuration", base, LocalFS, ""}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -163,7 +163,7 @@ func TestCheckDuplicateSnippetsSkipsUnparseableSource(t *testing.T) {
 	// the adapter reports the parse error with its own location, so the
 	// duplicate scan steps aside rather than shadowing it
 	src := []byte(":80 {\n\trespond \"x\"\n")
-	if err := checkDuplicateSnippets([]layerSource{{"configuration", src}}); err != nil {
+	if err := checkDuplicateSnippets([]layerSource{{"configuration", src, LocalFS, ""}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -185,6 +185,10 @@ func TestFileImportTarget(t *testing.T) {
 	dir := t.TempDir()
 	plain := writeFile(t, filepath.Join(dir, "plain.caddy"), "")
 
+	// Register a test backend for backend-qualified specs.
+	memfs := &memFS{data: map[string]string{"snippets.caddy": "(host:test) {\n\trespond \"a\"\n}\n"}}
+	RegisterFilesystem("memfs", memfs)
+
 	tests := []struct {
 		name string
 		stmt string
@@ -197,6 +201,9 @@ func TestFileImportTarget(t *testing.T) {
 		{"not an import", "respond \"x\"", ""},
 		{"no argument", "import", ""},
 		{"missing bare file", "import absent.caddy", ""},
+		{"backend-qualified with slash", "import memfs:snippets.caddy", "memfs:snippets.caddy"},
+		{"backend-qualified bare name", "import memfs:sub/snippets.caddy", "memfs:sub/snippets.caddy"},
+		{"unregistered backend is still a spec if it has slash", "import unknown:sub/file.caddy", "unknown:sub/file.caddy"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -226,7 +233,7 @@ func TestFileImportTarget(t *testing.T) {
 
 func TestCheckDuplicateSnippetsReportsThreeOccurrences(t *testing.T) {
 	src := []byte("(host:test) {\n\trespond \"a\"\n}\n\n(host:test) {\n\trespond \"b\"\n}\n\n(host:test) {\n\trespond \"c\"\n}\n\n:80 {\n\trespond \"x\"\n}\n")
-	err := checkDuplicateSnippets([]layerSource{{"configuration", src}})
+	err := checkDuplicateSnippets([]layerSource{{"configuration", src, LocalFS, ""}})
 	if err == nil {
 		t.Fatal("expected a duplicate snippet error")
 	}
@@ -246,7 +253,7 @@ func TestCheckDuplicateSnippetsCountsAnImportOnce(t *testing.T) {
 	right := writeFile(t, filepath.Join(dir, "right.caddy"), "import "+shared+"\n")
 	base := []byte("import " + left + "\nimport " + right + "\n\n:80 {\n\trespond \"x\"\n}\n")
 
-	if err := checkDuplicateSnippets([]layerSource{{"configuration", base}}); err != nil {
+	if err := checkDuplicateSnippets([]layerSource{{"configuration", base, LocalFS, ""}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -254,7 +261,7 @@ func TestCheckDuplicateSnippetsCountsAnImportOnce(t *testing.T) {
 func TestCheckDuplicateSnippetsFindsDuplicateInsideOneLayer(t *testing.T) {
 	layer := []byte("(host:test) {\n\trespond \"a\"\n}\n\n(host:test) {\n\trespond \"b\"\n}\n")
 	base := []byte(":80 {\n\trespond \"x\"\n}\n")
-	err := checkDuplicateSnippets([]layerSource{{"configuration", base}, {"staging", layer}})
+	err := checkDuplicateSnippets([]layerSource{{"configuration", base, LocalFS, ""}, {"staging", layer, LocalFS, ""}})
 	if err == nil {
 		t.Fatal("expected a duplicate snippet error")
 	}
@@ -288,7 +295,7 @@ func TestApplySkipsEmptyLayerWhenCheckingDuplicates(t *testing.T) {
 func TestCheckDuplicateSnippetsSkipsDirectoryImport(t *testing.T) {
 	dir := t.TempDir()
 	base := []byte("import " + dir + "\n\n(host:test) {\n\trespond \"a\"\n}\n\n:80 {\n\trespond \"x\"\n}\n")
-	if err := checkDuplicateSnippets([]layerSource{{"configuration", base}}); err != nil {
+	if err := checkDuplicateSnippets([]layerSource{{"configuration", base, LocalFS, ""}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

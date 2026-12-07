@@ -20,6 +20,10 @@ import (
 type Layer struct {
 	Name string
 	Data []byte
+	// fs is the filesystem the layer was read from (local if unset).
+	fs LayerFileSystem
+	// baseDir is the directory of the layer file, for resolving relative imports.
+	baseDir string
 }
 
 //go:linkname configAdapters github.com/caddyserver/caddy/v2/caddyconfig.configAdapters
@@ -114,10 +118,26 @@ func (Adapter) Adapt(body []byte, options map[string]any) ([]byte, []caddyconfig
 // source order. A path that cannot be read yields a nil-data layer, which Apply
 // skips.
 func layerStack(body []byte) []Layer {
-	paths := layerPaths(body)
-	layers := make([]Layer, 0, len(paths))
-	for _, path := range paths {
-		layers = append(layers, Layer{Name: "layer " + strconv.Quote(path), Data: readFile(path)})
+	specs := layerPaths(body)
+	layers := make([]Layer, 0, len(specs))
+	for _, spec := range specs {
+		fs, path, err := Resolve(spec)
+		var data []byte
+		if err == nil {
+			data, err = fs.ReadFile(path)
+		}
+		if err != nil {
+			caddy.Log().Named("layer").Warn("cannot read layer; skipping",
+				zap.String("spec", spec), zap.Error(err))
+			layers = append(layers, Layer{Name: "layer " + strconv.Quote(spec)})
+			continue
+		}
+		layers = append(layers, Layer{
+			Name:    "layer " + strconv.Quote(spec),
+			Data:    data,
+			fs:      fs,
+			baseDir: filepath.Dir(path),
+		})
 	}
 	return layers
 }
@@ -153,12 +173,16 @@ func layerPaths(body []byte) []string {
 // usable bare in any layer, and an explicit import stays the same text.
 func Apply(base []byte, layers ...Layer) ([]byte, error) {
 	sources := make([]layerSource, 0, len(layers)+1)
-	sources = append(sources, layerSource{"configuration", base})
+	sources = append(sources, layerSource{"configuration", base, LocalFS, ""})
 	for _, layer := range layers {
 		if len(bytes.TrimSpace(layer.Data)) == 0 {
 			continue
 		}
-		sources = append(sources, layerSource{layer.Name, layer.Data})
+		fs := layer.fs
+		if fs == nil {
+			fs = LocalFS
+		}
+		sources = append(sources, layerSource{layer.Name, layer.Data, fs, layer.baseDir})
 	}
 	if err := checkDuplicateSnippets(sources); err != nil {
 		return nil, err
@@ -195,7 +219,20 @@ func Watch(configPath string) {
 		return
 	}
 
-	paths := append([]string{configPath}, layerPaths(body)...)
+	paths := []string{configPath}
+	for _, spec := range layerPaths(body) {
+		fs, path, err := Resolve(spec)
+		if err != nil {
+			logger().Warn("cannot resolve layer spec; not watching",
+				zap.Error(err), zap.String("spec", spec))
+			continue
+		}
+		// Non-local backends cannot be watched with inotify.
+		if _, ok := fs.(localFS); !ok {
+			continue
+		}
+		paths = append(paths, path)
+	}
 
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -287,13 +324,21 @@ func contains(list []string, name string) bool {
 	return false
 }
 
-// readFile returns the layer at path, or nil when it cannot be read. A missing
-// layer file is not an error: the layer is simply skipped, with a warning.
-func readFile(path string) []byte {
-	data, err := os.ReadFile(path)
+// readFile returns the layer at spec, or nil when it cannot be read. A spec
+// may be <name>:path to use a non-local backend; a bare path defaults to the
+// local OS filesystem. A missing layer file is not an error: the layer is
+// simply skipped, with a warning.
+func readFile(spec string) []byte {
+	fs, path, err := Resolve(spec)
+	if err != nil {
+		caddy.Log().Named("layer").Warn("cannot resolve layer spec; skipping",
+			zap.String("spec", spec), zap.Error(err))
+		return nil
+	}
+	data, err := fs.ReadFile(path)
 	if err != nil {
 		caddy.Log().Named("layer").Warn("cannot read layer; skipping",
-			zap.String("file", path), zap.Error(err))
+			zap.String("spec", spec), zap.String("file", path), zap.Error(err))
 		return nil
 	}
 	return data

@@ -3,14 +3,19 @@ package layers
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/caddyserver/caddy/v2"
 )
 
 // layerSource is a named layer whose snippets are scanned for duplicates.
 type layerSource struct {
-	name string
-	data []byte
+	name    string
+	data    []byte
+	fs      LayerFileSystem
+	baseDir string
 }
 
 // checkDuplicateSnippets resolves the file imports a layer stack names and
@@ -47,14 +52,29 @@ func checkDuplicateSnippets(sources []layerSource) error {
 
 		for _, stmt := range parsed.imports {
 			target := fileImportTarget(stmt)
-			if target == "" || visited[target] {
+			if target == "" {
 				continue
 			}
-			data, err := os.ReadFile(target)
+			fs, path, err := ResolveRelative(target, src.fs, src.baseDir)
 			if err != nil {
 				continue
 			}
-			queue = append(queue, layerSource{target, data})
+			// Key visited by the spec for backend-qualified imports so
+			// base:foo.caddy and local:foo.caddy don't collide; for bare
+			// paths key by the resolved absolute path so the same relative
+			// name from different directories stays distinct.
+			visitedKey := target
+			if _, _, hasPrefix := strings.Cut(target, ":"); !hasPrefix {
+				visitedKey = path
+			}
+			if visited[visitedKey] {
+				continue
+			}
+			data, err := fs.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			queue = append(queue, layerSource{target, data, fs, filepath.Dir(path)})
 		}
 	}
 
@@ -71,8 +91,9 @@ func checkDuplicateSnippets(sources []layerSource) error {
 	return fmt.Errorf("duplicate snippet definition: %s", strings.Join(dups, "; "))
 }
 
-// fileImportTarget returns the file path an import statement names, or "" when
-// the import is a snippet reference (or a path that cannot be resolved).
+// fileImportTarget returns the file spec an import statement names, or "" when
+// the import is a snippet reference (or a path that cannot be resolved). A spec
+// may be <name>:path to use a non-local backend; a bare path defaults to local.
 func fileImportTarget(stmt string) string {
 	fields := strings.Fields(stmt)
 	if len(fields) < 2 || fields[0] != "import" {
@@ -81,6 +102,18 @@ func fileImportTarget(stmt string) string {
 	target := fields[1]
 	if strings.ContainsAny(target, "{}") {
 		return ""
+	}
+	// A backend-qualified spec is always a file import. Check the package
+	// registry first, then Caddy's module registry (caddy.fs.<name>) so a
+	// backend registered in its own init() is still recognized even if the
+	// package registry hasn't seen it yet.
+	if name, _, ok := strings.Cut(target, ":"); ok && name != "" {
+		if isRegisteredFilesystem(name) {
+			return target
+		}
+		if _, err := caddy.GetModule("caddy.fs." + name); err == nil {
+			return target
+		}
 	}
 	if !strings.Contains(target, "/") {
 		if _, err := os.Stat(target); err != nil {
